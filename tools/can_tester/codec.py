@@ -82,6 +82,16 @@ def decode_payload(msg_type: int, data: bytes) -> dict[str, Any]:
         return {"raw": data.hex(), "error": "payload size mismatch"}
 
     result = dict(zip(fmt.fields, values))
+    if msg_type == MsgType.EFUSE_STATUS:
+        fault_mask = result["fault_mask"]
+        return {
+            "efuse1_current": result["efuse1_raw"] * 0.01,
+            "efuse2_current": result["efuse2_raw"] * 0.01,
+            "efuse1_pg_fault": bool(fault_mask & 0x01),
+            "efuse2_pg_fault": bool(fault_mask & 0x02),
+            "_unit": "A",
+        }
+
     result["_unit"] = fmt.unit
     return result
 

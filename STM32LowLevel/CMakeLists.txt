@@ -138,19 +138,20 @@ target_include_directories(encoder_lib PUBLIC
 )
 target_link_libraries(encoder_lib PUBLIC stm32cubemx)
 
-# Battery voltage monitor (ADC1 IN1, PA0, LL single-conversion)
-add_library(battery_lib STATIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/Lib/Battery/Battery.cpp
+# Power subsystem (Battery voltage monitor & TPS25982 eFuse monitoring)
+add_library(power_lib STATIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/Lib/Power/Battery.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/Lib/Power/EFuse.cpp
 )
-target_include_directories(battery_lib PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/Lib/Battery
-    ${CMAKE_CURRENT_SOURCE_DIR}/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc
-    ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include
-    ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Include
+target_include_directories(power_lib PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/Lib/Power
+  ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+  ${CMAKE_CURRENT_SOURCE_DIR}/Core/Inc
+  ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32G4xx_HAL_Driver/Inc
+  ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Device/ST/STM32G4xx/Include
+  ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/CMSIS/Include
 )
-target_link_libraries(battery_lib PUBLIC stm32cubemx)
+target_link_libraries(power_lib PUBLIC stm32cubemx)
 
 # LSM6DSL IMU library (I2C1 LL polling, complementary filter)
 add_library(imu_lib STATIC
@@ -231,7 +232,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     dynamixel_lib
     can_lib
     encoder_lib
-    battery_lib
+    power_lib
     imu_lib
     usb_device_lib
 
