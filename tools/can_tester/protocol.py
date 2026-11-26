@@ -90,6 +90,7 @@ class MsgType(IntEnum):
     MOTOR_ARM_ERROR_STATUS = 0x73
     TORQUE_ENABLE_DISABLE = 0x74
     LED_HP_BRIGHTNESS = 0x75
+    EFUSE_STATUS = 0x76
 
     # Arm velocity feedback
     ARM_ROLL_6_FEEDBACK_VEL = 0x85
@@ -224,6 +225,11 @@ PAYLOAD_FORMATS: dict[int, PayloadFormat] = {
     MsgType.DATA_EE_HEAD_PITCH_FEEDBACK: PayloadFormat("<i", ["position"], "DU"),
     MsgType.DATA_EE_HEAD_ROLL_SETPOINT: PayloadFormat("<i", ["position"], "DU"),
     MsgType.DATA_EE_HEAD_ROLL_FEEDBACK: PayloadFormat("<i", ["position"], "DU"),
+
+    # Power / eFuse status (uint16 currents in 10 mA units, uint8 PG fault mask, 3 reserved bytes)
+    MsgType.EFUSE_STATUS: PayloadFormat(
+        "<HHB3x", ["efuse1_raw", "efuse2_raw", "fault_mask"], "10mA"
+    ),
 }
 
 

@@ -1,5 +1,4 @@
 #include "Battery.h"
-
 #include "stm32g4xx_ll_adc.h"
 #include "definitions.h"
 

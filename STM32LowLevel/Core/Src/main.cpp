@@ -43,6 +43,9 @@
 #include "AbsoluteEncoder.h"
 #include "IMU.h"
 #include "Battery.h"
+#ifdef MODC_EFUSE
+#include "EFuse.h"
+#endif
 
 #include <cstring> // memcpy
 #include <cstdlib> // abs (integer)
@@ -87,7 +90,9 @@ enum class Led : uint8_t
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+#ifdef MODC_EFUSE
+EFuse efuse;
+#endif
 // CAN
 static CanWrapper canW;
 
@@ -215,10 +220,12 @@ static void ledHpSetBrightness(uint8_t brightness);
 #ifdef MODC_JOINT
 static void DXL_JOINT_INIT(void);
 #endif
+
 #ifdef MODC_CABLE_ROL
 static void DXL_CABLE_ROL_INIT(void);
 static void tickCableRolCompliance(uint32_t now);
 #endif
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -448,7 +455,9 @@ extern "C" int main(void)
         LOG_INFO("[main] IMU ready\n");
     }
 #endif
-
+#ifdef MODC_EFUSE
+    efuse.begin();
+#endif
     // 5. ADC — Battery (ADC1 LL)
     battery.begin();
     LOG_INFO("[main] Battery ready, %.2f V\n", battery.readVoltage());
@@ -521,6 +530,10 @@ extern "C" int main(void)
         // Cable roll active compliance control
         tickCableRolCompliance(now);
 #endif // MODC_CABLE_ROL
+
+#ifdef MODC_EFUSE
+        efuse.update();
+#endif
 
         /* USER CODE END WHILE */
 
@@ -1476,6 +1489,21 @@ static void sendFeedback(void)
             canW.sendMessage(BATTERY_VOLTAGE, &vbat, 4U);
         }
     }
+
+#ifdef MODC_EFUSE
+    uint8_t efuseFrame[8] = {0U};
+    uint16_t curr1Scaled = static_cast<uint16_t>(efuse.getCurrent1() * 100.0f);
+    uint16_t curr2Scaled = static_cast<uint16_t>(efuse.getCurrent2() * 100.0f);
+
+    memcpy(&efuseFrame[0], &curr1Scaled, sizeof(curr1Scaled));
+    memcpy(&efuseFrame[2], &curr2Scaled, sizeof(curr2Scaled));
+    efuseFrame[4] = efuse.getFaultMask();
+
+    if (canW.sendMessage(EFUSE_STATUS, efuseFrame, 8U))
+    {
+        efuse.clearFaultMask();
+    }
+#endif
 }
 
 /**
