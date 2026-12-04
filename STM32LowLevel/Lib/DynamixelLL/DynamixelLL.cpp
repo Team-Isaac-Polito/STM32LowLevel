@@ -458,6 +458,8 @@ bool DynamixelLL::sendPacket(const uint8_t* packet, uint16_t length)
         if (dxlDmaService(_usart) == DXL_DMA_ERROR)
         {
             dxlDmaCancel(_usart);
+            // Do not hide a preceding no-reply TX failure from the main loop.
+            return false;
         }
         if (HAL_GetTick() - start >= DXL_RX_TIMEOUT_MS)
         {

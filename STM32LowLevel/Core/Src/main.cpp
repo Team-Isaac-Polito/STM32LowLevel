@@ -476,42 +476,6 @@ extern "C" int main(void)
     {
         uint32_t now = HAL_GetTick();
 
-        // Process DMA progress without per-byte CPU polling.
-        if (dxlDmaService(USART2) == DXL_DMA_ERROR)
-        {
-            dxlDmaCancel(USART2);
-            // A lost control packet must not leave a stale nonzero setpoint
-            // queued for a later retry.
-            speedsDxl[0] = 0.0f;
-            speedsDxl[1] = 0.0f;
-            tractionGoalPending = true;
-#ifdef MODC_ARM
-            for (float& rpm : armVelocityPending)
-            {
-                rpm = 0.0f;
-            }
-            armVelocityGoalPending = true;
-#endif
-            LOG_WARN("[DXL] transport error, zero setpoints queued\n");
-        }
-
-        // Health checks (1 Hz)
-        if (now - timeBat >= DT_BAT)
-        {
-            timeBat = now;
-            if (!battery.charged())
-            {
-                LOG_WARN("[main] Low battery: %.2f V\n", battery.readVoltage());
-            }
-        }
-
-        // Telemetry / feedback (25 Hz)
-        if (now - timeTel >= DT_TEL)
-        {
-            timeTel = now;
-            sendFeedback();
-        }
-
         // Receive CAN setpoint
         uint8_t msgId;
         uint8_t msgData[64];
@@ -544,16 +508,27 @@ extern "C" int main(void)
             LOG_WARN("[main] CAN timeout, stop setpoint queued\n");
         }
 
+        // Process DMA progress without per-byte CPU polling.
+        const DxlDmaState dmaState = dxlDmaService(USART2);
+        const bool txFailed = dxlDmaTakeTxFailure(USART2);
+        if (dmaState == DXL_DMA_ERROR || txFailed)
+        {
+            dxlDmaCancel(USART2);
+            // A lost control packet must not leave a stale nonzero setpoint
+            // queued for a later retry.
+            speedsDxl[0] = 0.0f;
+            speedsDxl[1] = 0.0f;
+            tractionGoalPending = true;
 #ifdef MODC_ARM
-        // Beak gripper state machine
-        tickBeakStateMachine(now);
-#endif // MODC_ARM
+            for (float& rpm : armVelocityPending)
+            {
+                rpm = 0.0f;
+            }
+            armVelocityGoalPending = true;
+#endif
+            LOG_WARN("[DXL] transport error, zero setpoints queued\n");
+        }
 
-#ifdef MODC_CABLE_ROL
-        // Cable roll active compliance control
-        tickCableRolCompliance(now);
-#endif // MODC_CABLE_ROL
-        
         // Latest-value mailboxes: do not accumulate stale motion commands.
         // The traction setpoint takes priority over arm updates.
         if (tractionGoalPending)
@@ -569,6 +544,53 @@ extern "C" int main(void)
             armVelocityGoalPending = false;
         }
 #endif
+
+        // Do not put a queued stop behind routine blocking reads.
+        if (tractionGoalPending && speedsDxl[0] == 0.0f && speedsDxl[1] == 0.0f)
+        {
+            continue;
+        }
+#ifdef MODC_ARM
+        if (armVelocityGoalPending)
+        {
+            bool stopPending = true;
+            for (float rpm : armVelocityPending)
+            {
+                stopPending = stopPending && rpm == 0.0f;
+            }
+            if (stopPending)
+            {
+                continue;
+            }
+        }
+#endif
+
+        // Health checks (1 Hz)
+        if (now - timeBat >= DT_BAT)
+        {
+            timeBat = now;
+            if (!battery.charged())
+            {
+                LOG_WARN("[main] Low battery: %.2f V\n", battery.readVoltage());
+            }
+        }
+
+        // Telemetry / feedback (25 Hz)
+        if (now - timeTel >= DT_TEL)
+        {
+            timeTel = now;
+            sendFeedback();
+        }
+
+#ifdef MODC_ARM
+        // Beak gripper state machine
+        tickBeakStateMachine(now);
+#endif // MODC_ARM
+
+#ifdef MODC_CABLE_ROL
+        // Cable roll active compliance control
+        tickCableRolCompliance(now);
+#endif // MODC_CABLE_ROL
 
         /* USER CODE END WHILE */
 

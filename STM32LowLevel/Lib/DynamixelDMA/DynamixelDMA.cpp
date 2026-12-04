@@ -31,6 +31,7 @@ struct Bus
     RawFrame replies[DXL_DMA_MAX_REPLIES];
     volatile DxlDmaState state;
     volatile bool fault;
+    volatile bool txFailurePending;
     volatile uint32_t wraps;
     uint32_t consumed;
     uint32_t started;
@@ -108,6 +109,7 @@ void stopTx(Bus& b)
     LL_DMA_DisableIT_TC(DMA1, b.txCh);
     LL_DMA_DisableIT_TE(DMA1, b.txCh);
     LL_DMA_DisableChannel(DMA1, b.txCh);
+    clearTxFlags(b);
 }
 void stopRx(Bus& b)
 {
@@ -118,6 +120,7 @@ void stopRx(Bus& b)
     LL_DMA_DisableIT_TC(DMA1, b.rxCh);
     LL_DMA_DisableIT_TE(DMA1, b.rxCh);
     LL_DMA_DisableChannel(DMA1, b.rxCh);
+    clearRxFlags(b);
 }
 void startRx(Bus& b)
 {
@@ -145,28 +148,51 @@ void startRx(Bus& b)
 }
 void fail(Bus& b)
 {
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    // A no-reply command may fail while a synchronous caller is waiting
+    // for the bus. Keep its failure until the application acknowledges it.
+    if (b.state == DXL_DMA_SENDING && b.expected == 0U)
+    {
+        b.txFailurePending = true;
+    }
     stopTx(b);
     stopRx(b);
     LL_GPIO_ResetOutputPin(b.dirPort, b.dirPin);
     b.fault = true;
     b.state = DXL_DMA_ERROR;
+    __set_PRIMASK(primask);
 }
 
-// Count bytes written into circular SRAM. IRQs are masked while sampling
-// the software wrap counter together with DMA flags and its NDTR register.
+// Retry if TC changes across the CNDTR read or the counter is reloading.
 uint32_t produced(Bus& b)
 {
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    const uint32_t laps = b.wraps;
-    const bool pending = rxComplete(b);
-    const uint32_t remaining = LL_DMA_GetDataLength(DMA1, b.rxCh);
-    if (rxError(b) || (pending && rxHalf(b)))
+    uint32_t total = 0U;
+    bool stable = false;
+    for (uint8_t attempt = 0; attempt < 4U; ++attempt)
+    {
+        const bool before = rxComplete(b);
+        const uint32_t remaining = LL_DMA_GetDataLength(DMA1, b.rxCh);
+        const bool after = rxComplete(b);
+        if (rxError(b) || (after && rxHalf(b)))
+        {
+            break;
+        }
+        if (before == after && remaining != 0U && remaining <= RX_CAPACITY)
+        {
+            total = (b.wraps + (after ? 1U : 0U)) * RX_CAPACITY + RX_CAPACITY - remaining;
+            stable = true;
+            break;
+        }
+    }
+    if (!stable)
     {
         b.fault = true;
     }
     __set_PRIMASK(primask);
-    return (laps + ((pending && remaining != 0U) ? 1U : 0U)) * RX_CAPACITY + RX_CAPACITY - remaining;
+    return total;
 }
 
 // Incremental framing; no CPU read of USART RDR while RX DMA is active.
@@ -295,13 +321,33 @@ void rxIrq(USART_TypeDef* uart)
     const bool error = rxError(*b);
     const bool half = rxHalf(*b);
     const bool complete = rxComplete(*b);
-    clearRxFlags(*b);
     if (error || (half && complete))
     {
         fail(*b);
+        return;
     }
-    else if (complete)
+    // Acknowledge only observed flags; a new TC must not be erased by HT.
+    if (half)
     {
+        if (uart == USART2)
+        {
+            LL_DMA_ClearFlag_HT2(DMA1);
+        }
+        else
+        {
+            LL_DMA_ClearFlag_HT4(DMA1);
+        }
+    }
+    if (complete)
+    {
+        if (uart == USART2)
+        {
+            LL_DMA_ClearFlag_TC2(DMA1);
+        }
+        else
+        {
+            LL_DMA_ClearFlag_TC4(DMA1);
+        }
         ++b->wraps;
     }
 }
@@ -410,7 +456,8 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
     // Claim the whole request/response period, not merely the TX period.
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    bool available = (b->state == DXL_DMA_IDLE) || (b->state == DXL_DMA_COMPLETE && b->expected == 0);
+    const bool available =
+        !b->txFailurePending && (b->state == DXL_DMA_IDLE || (b->state == DXL_DMA_COMPLETE && b->expected == 0));
     if (available)
     {
         b->state = DXL_DMA_SENDING;
@@ -461,32 +508,27 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
 extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
-    if (!b)
+    if (!b || b->txFailurePending || b->state == DXL_DMA_ERROR)
     {
         return DXL_DMA_ERROR;
     }
-    if (b->state == DXL_DMA_IDLE)
-    {
-        return DXL_DMA_IDLE;
-    }
-    if (b->state == DXL_DMA_ERROR)
-    {
-        return DXL_DMA_ERROR;
-    }
-    if ((HAL_GetTick() - b->started) >= b->timeout && b->state != DXL_DMA_COMPLETE)
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    if ((b->state == DXL_DMA_SENDING || b->state == DXL_DMA_RECEIVING) && (HAL_GetTick() - b->started) >= b->timeout)
     {
         fail(*b);
-        return DXL_DMA_ERROR;
     }
+    __set_PRIMASK(primask);
     if (b->state == DXL_DMA_RECEIVING)
     {
+        const uint32_t first = b->consumed;
         const uint32_t end = produced(*b);
-        if (b->fault || end < b->consumed || end - b->consumed > RX_CAPACITY)
+        if (b->fault || end < first || end - first > RX_CAPACITY)
         {
             fail(*b);
             return DXL_DMA_ERROR;
         }
-        while (b->consumed != end && b->state == DXL_DMA_RECEIVING)
+        while (b->consumed != end && b->state == DXL_DMA_RECEIVING && b->received < b->expected)
         {
             acceptByte(*b, b->rx[b->consumed % RX_CAPACITY]);
             ++b->consumed;
@@ -495,20 +537,49 @@ extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
                 fail(*b);
                 return DXL_DMA_ERROR;
             }
-            if (b->received == b->expected)
+        }
+
+        // DMA may have overwritten the oldest byte during foreground parsing.
+        // Validate the entire batch before exposing any newly parsed frames.
+        __disable_irq();
+        if (b->state == DXL_DMA_RECEIVING)
+        {
+            const uint32_t latest = produced(*b);
+            if (b->fault || latest < end || latest - first > RX_CAPACITY || LL_USART_IsActiveFlag_ORE(uart) ||
+                LL_USART_IsActiveFlag_FE(uart) || LL_USART_IsActiveFlag_NE(uart))
+            {
+                fail(*b);
+            }
+            else if (b->received == b->expected)
             {
                 stopRx(*b);
                 b->state = DXL_DMA_COMPLETE;
             }
         }
+        __set_PRIMASK(primask);
     }
     return b->state;
+}
+
+extern "C" bool dxlDmaTakeTxFailure(USART_TypeDef* uart)
+{
+    Bus* b = findBus(uart);
+    if (!b)
+    {
+        return false;
+    }
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const bool failed = b->txFailurePending;
+    b->txFailurePending = false;
+    __set_PRIMASK(primask);
+    return failed;
 }
 
 extern "C" bool dxlDmaReadFrame(USART_TypeDef* uart, uint8_t* frame, uint16_t* length)
 {
     Bus* b = findBus(uart);
-    if (!b || !frame || !length || b->read >= b->received)
+    if (!b || !frame || !length || b->fault || b->state == DXL_DMA_ERROR || b->read >= b->received)
     {
         return false;
     }

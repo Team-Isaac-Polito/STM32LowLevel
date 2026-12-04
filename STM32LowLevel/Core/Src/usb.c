@@ -62,7 +62,10 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef* pcdHandle)
   if(pcdHandle->Instance==USB)
   {
   /* USER CODE BEGIN USB_MspInit 0 */
-
+  // Some STM32G4 variants expose a separate VDDUSB supply enable bit.
+  #ifdef PWR_CR2_USV
+    SET_BIT(PWR->CR2, PWR_CR2_USV);
+  #endif
   /* USER CODE END USB_MspInit 0 */
     LL_RCC_SetUSBClockSource(LL_RCC_USB_CLKSOURCE_HSI48);
 
