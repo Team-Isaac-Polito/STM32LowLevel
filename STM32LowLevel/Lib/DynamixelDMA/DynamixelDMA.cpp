@@ -426,19 +426,46 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
         {
             ids[0] = packet[4];
         }
-        else if (packet[4] == 0xFEU && packet[7] == SYNC_READ_INST && length == static_cast<uint16_t>(14U + replies))
+        else if (packet[4] == 0xFEU)
         {
-            for (uint8_t i = 0; i < replies; ++i)
+            // Extract IDs from the unstuffed instruction body. On-wire packet
+            // lengths/offsets can differ when a BULK_READ address is stuffed.
+            uint8_t body[1U + 5U * DXL_DMA_MAX_REPLIES] = {};
+            uint16_t used = 0U;
+            for (uint16_t i = 7U; i < length - 2U; ++i)
             {
-                ids[i] = packet[12U + i];
+                if (used >= sizeof(body))
+                {
+                    return false;
+                }
+                body[used++] = packet[i];
+                if (used >= 3U && body[used - 3U] == 0xFFU &&
+                    body[used - 2U] == 0xFFU && body[used - 1U] == 0xFDU)
+                {
+                    if (i + 1U >= length - 2U || packet[i + 1U] != 0xFDU)
+                    {
+                        return false;
+                    }
+                    ++i;
+                }
             }
-        }
-        else if (packet[4] == 0xFEU && packet[7] == BULK_READ_INST &&
-                 length == static_cast<uint16_t>(10U + 5U * replies))
-        {
-            for (uint8_t i = 0; i < replies; ++i)
+            if (body[0] == SYNC_READ_INST && used == 5U + replies)
             {
-                ids[i] = packet[8U + 5U * i];
+                for (uint8_t i = 0; i < replies; ++i)
+                {
+                    ids[i] = body[5U + i];
+                }
+            }
+            else if (body[0] == BULK_READ_INST && used == 1U + 5U * replies)
+            {
+                for (uint8_t i = 0; i < replies; ++i)
+                {
+                    ids[i] = body[1U + 5U * i];
+                }
+            }
+            else
+            {
+                return false;
             }
         }
         else
