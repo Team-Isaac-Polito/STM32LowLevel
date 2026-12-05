@@ -33,7 +33,6 @@ extern "C"
     * @param timeoutMs Total transaction timeout including all response frames.
     * @return True when the bus was idle and the transaction was accepted.
     * @note Call dxlDmaService() from foreground code to process received frames.
-    *       A failed no-reply TX must be acknowledged by dxlDmaTakeTxFailure().
     *       The bus remains owned until the last response is consumed or cancelled.
     */
     bool dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t replies, uint32_t timeoutMs);
@@ -45,14 +44,6 @@ extern "C"
     * @note Processes only data already received by DMA; may be called every loop.
     */
     DxlDmaState dxlDmaService(USART_TypeDef* uart);
-
-    /**
-    * @brief Retrieve and acknowledge a latched no-reply TX failure.
-    * @param uart USART2 or USART3.
-    * @return True if a no-reply transfer failed since the last acknowledgement.
-    * @note Foreground application only; cancellation does not clear this latch.
-    */
-    bool dxlDmaTakeTxFailure(USART_TypeDef* uart);
 
     /**
     * @brief Retrieve one completed raw Dynamixel response frame.
