@@ -512,18 +512,18 @@ class DynamixelControl
     bool tryBackground(uint32_t now);
 
     // Bus ownership and traction
-    CanWrapper& _can;                     ///< CAN interface supplied by the application.
-    DynamixelLL _dxl;                     ///< Exclusive foreground request owner for the selected USART.
-    static const uint8_t _tractionIds[2]; ///< Traction motor IDs in right/left order.
-    float _speedsDxl[2] = {0.0f, 0.0f};   ///< Latest traction velocity setpoints in RPM.
-    bool _tractionGoalPending = false;    ///< A traction setpoint is waiting for bus access.
-    bool _motorsReady = false;            ///< Startup configuration and homing have succeeded.
-    Owner _owner = Owner::None;           ///< FSM currently owning the bus request.
-    bool _discardResult = false;          ///< Ignore a superseded request when it finishes.
-    bool _stopTraction = false;           ///< Traction zero-velocity request is still pending.
-    uint8_t _motionCursor = 0U;           ///< Next motion mailbox to consider.
-    uint8_t _backgroundCursor = 0U;       ///< Next background FSM to consider.
-    bool _backgroundTurn = false;         ///< Give background work the next eligible turn.
+    CanWrapper& _can;                    ///< CAN interface supplied by the application.
+    DynamixelLL _dxl;                    ///< Exclusive foreground request owner for the selected USART.
+    static const uint8_t tractionIds[2]; ///< Traction motor IDs in right/left order.
+    float _speedsDxl[2] = {0.0f, 0.0f};  ///< Latest traction velocity setpoints in RPM.
+    bool _tractionGoalPending = false;   ///< A traction setpoint is waiting for bus access.
+    bool _motorsReady = false;           ///< Startup configuration and homing have succeeded.
+    Owner _owner = Owner::None;          ///< FSM currently owning the bus request.
+    bool _discardResult = false;         ///< Ignore a superseded request when it finishes.
+    bool _stopTraction = false;          ///< Traction zero-velocity request is still pending.
+    uint8_t _motionCursor = 0U;          ///< Next motion mailbox to consider.
+    uint8_t _backgroundCursor = 0U;      ///< Next background FSM to consider.
+    bool _backgroundTurn = false;        ///< Give background work the next eligible turn.
 
     // Feedback
     FeedbackStep _feedback = FeedbackStep::Idle; ///< Current telemetry step.
@@ -549,42 +549,42 @@ class DynamixelControl
 
     // Arm and beak
 #ifdef MODC_ARM
-    static const uint8_t _armMotionMotorIds[6]; ///< Six velocity-controlled arm motor IDs.
-    static const uint8_t _armIds[7];            ///< All arm motor IDs, including the gripper.
-    static const uint8_t _beakId[1];            ///< Gripper motor ID.
-    float _armVelocityPending[6] = {};          ///< Latest arm velocity setpoints in RPM.
-    bool _armVelocityGoalPending = false;       ///< An arm velocity setpoint is waiting for bus access.
-    static const int32_t _armDefaults[7];       ///< Compiled home positions in extended-position counts.
-    int32_t _armPos0Mot1Lr[2] = {_armDefaults[0], _armDefaults[1]}; ///< Arm base motor home positions.
-    int32_t _armPos0Mot2 = _armDefaults[2];                         ///< Home position of arm J2.
-    int32_t _armPos0Mot3 = _armDefaults[3];                         ///< Home position of arm J3.
-    int32_t _armPos0Mot4 = _armDefaults[4];                         ///< Home position of arm J4.
-    int32_t _armPos0Mot5 = _armDefaults[5];                         ///< Home position of arm J5.
-    int32_t _armPos0Mot6 = _armDefaults[6];                         ///< Home position of the gripper.
-    BeakState _beakState = BeakState::Idle;                         ///< Physical gripper state.
-    uint32_t _beakMotionStartMs = 0U;                               ///< Start tick of current gripper motion.
-    uint32_t _beakTempCheckMs = 0U;                                 ///< Timestamp of last thermal check in HOLDING
-    bool _stopArm = false;                                          ///< Arm zero-velocity request is still pending.
-    bool _stopWasArm = false;                                       ///< The active stop belongs to the arm.
-    bool _preferArmStop = false;                                    ///< Prefer the arm on the next stop arbitration.
-    BeakIO _beakIO = BeakIO::Idle;                                  ///< Next gripper I/O operation.
-    int32_t _beakCommand = 0;                                       ///< Latest requested gripper command.
-    int32_t _activeBeakCommand = 0;                                 ///< Gripper command currently being executed.
-    bool _beakCommandPending = false;                               ///< New gripper command awaiting execution.
-    uint32_t _beakSampleMs = 0U;                                    ///< Last gripper load/position sample tick.
-    int16_t _beakLoad = 0;                                          ///< Most recent signed gripper load.
-    int16_t _beakPWM = 0;                                           ///< Calculated holding PWM.
-    static constexpr uint32_t BEAK_SAMPLE_MS = 10U;                 ///< Gripper sampling interval in milliseconds.
-#endif                                                              // MODC_ARM
+    static const uint8_t armMotionMotorIds[6]; ///< Six velocity-controlled arm motor IDs.
+    static const uint8_t armIds[7];            ///< All arm motor IDs, including the gripper.
+    static const uint8_t beakId[1];            ///< Gripper motor ID.
+    float _armVelocityPending[6] = {};         ///< Latest arm velocity setpoints in RPM.
+    bool _armVelocityGoalPending = false;      ///< An arm velocity setpoint is waiting for bus access.
+    static const int32_t armDefaults[7];       ///< Compiled home positions in extended-position counts.
+    int32_t _armPos0Mot1Lr[2] = {armDefaults[0], armDefaults[1]}; ///< Arm base motor home positions.
+    int32_t _armPos0Mot2 = armDefaults[2];                        ///< Home position of arm J2.
+    int32_t _armPos0Mot3 = armDefaults[3];                        ///< Home position of arm J3.
+    int32_t _armPos0Mot4 = armDefaults[4];                        ///< Home position of arm J4.
+    int32_t _armPos0Mot5 = armDefaults[5];                        ///< Home position of arm J5.
+    int32_t _armPos0Mot6 = armDefaults[6];                        ///< Home position of the gripper.
+    BeakState _beakState = BeakState::Idle;                       ///< Physical gripper state.
+    uint32_t _beakMotionStartMs = 0U;                             ///< Start tick of current gripper motion.
+    uint32_t _beakTempCheckMs = 0U;                               ///< Timestamp of last thermal check in HOLDING
+    bool _stopArm = false;                                        ///< Arm zero-velocity request is still pending.
+    bool _stopWasArm = false;                                     ///< The active stop belongs to the arm.
+    bool _preferArmStop = false;                                  ///< Prefer the arm on the next stop arbitration.
+    BeakIO _beakIO = BeakIO::Idle;                                ///< Next gripper I/O operation.
+    int32_t _beakCommand = 0;                                     ///< Latest requested gripper command.
+    int32_t _activeBeakCommand = 0;                               ///< Gripper command currently being executed.
+    bool _beakCommandPending = false;                             ///< New gripper command awaiting execution.
+    uint32_t _beakSampleMs = 0U;                                  ///< Last gripper load/position sample tick.
+    int16_t _beakLoad = 0;                                        ///< Most recent signed gripper load.
+    int16_t _beakPWM = 0;                                         ///< Calculated holding PWM.
+    static constexpr uint32_t BEAK_SAMPLE_MS = 10U;               ///< Gripper sampling interval in milliseconds.
+#endif                                                            // MODC_ARM
 
     // Inter-module joint
 #ifdef MODC_JOINT
-    static const uint8_t _jointIds[2];    ///< Differential pitch motor IDs.
+    static const uint8_t jointIds[2];     ///< Differential pitch motor IDs.
     int32_t _jointPos0Mot1Lr[2] = {0, 0}; ///< Home positions of the pitch motors.
     int32_t _jointPos0Mot2 = 0;           ///< Home position of the optional roll motor.
     int32_t _jointPosMot1Lr[2] = {0, 0};  ///< Latest pitch goal positions.
     int32_t _jointPosMot2 = 0;            ///< Latest roll goal position.
-    static const uint8_t _jointRollId[1]; ///< Optional roll motor ID.
+    static const uint8_t jointRollId[1];  ///< Optional roll motor ID.
     bool _jointPitchPending = false;      ///< Pitch setpoint awaiting bus access.
     bool _jointRollPending = false;       ///< Roll setpoint awaiting bus access.
 #endif                                    // MODC_JOINT

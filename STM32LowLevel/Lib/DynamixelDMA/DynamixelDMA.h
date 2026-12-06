@@ -24,11 +24,11 @@ extern "C"
     /** @brief State of one USART's DMA-backed request/response transaction. */
     typedef enum
     {
-        DXL_DMA_IDLE,
-        DXL_DMA_SENDING,
-        DXL_DMA_RECEIVING,
-        DXL_DMA_COMPLETE,
-        DXL_DMA_ERROR
+        DxlDmaIdle,
+        DxlDmaSending,
+        DxlDmaReceiving,
+        DxlDmaComplete,
+        DxlDmaError
     } DxlDmaState;
 
     /**

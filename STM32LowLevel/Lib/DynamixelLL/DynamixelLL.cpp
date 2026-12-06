@@ -70,7 +70,7 @@ bool validIds(const uint8_t* ids, uint8_t count, uint8_t limit = DXL_DMA_MAX_REP
 }
 } // namespace
 
-void (*DynamixelLL::_activity)() = nullptr;
+void (*DynamixelLL::activity)() = nullptr;
 
 DynamixelLL::DynamixelLL(USART_TypeDef* uart)
     : _uart(uart)
@@ -78,7 +78,7 @@ DynamixelLL::DynamixelLL(USART_TypeDef* uart)
 
 void DynamixelLL::setActivityCallback(void (*callback)())
 {
-    _activity = callback;
+    activity = callback;
 }
 
 uint8_t DynamixelLL::width(DxlRegister reg)
@@ -358,26 +358,26 @@ DxlRequestState DynamixelLL::poll()
         return _state;
     }
     const DxlDmaState state = dxlDmaService(_uart);
-    if (state == DXL_DMA_RECEIVING || state == DXL_DMA_COMPLETE)
+    if (state == DxlDmaReceiving || state == DxlDmaComplete)
     {
         collect();
     }
-    if (state != DXL_DMA_COMPLETE && state != DXL_DMA_ERROR)
+    if (state != DxlDmaComplete && state != DxlDmaError)
     {
         return _state;
     }
     const uint16_t expected = (1U << _count) - 1U;
-    const bool ok = state == DXL_DMA_COMPLETE && _valid == expected;
+    const bool ok = state == DxlDmaComplete && _valid == expected;
     dxlDmaCancel(_uart);
     _state = ok ? DxlRequestState::Complete : DxlRequestState::Failed;
-    _quiet = state == DXL_DMA_ERROR;
+    _quiet = state == DxlDmaError;
     if (_quiet)
     {
         _failedAt = HAL_GetTick();
     }
-    if (_activity && (ok || _valid != 0U))
+    if (activity && (ok || _valid != 0U))
     {
-        _activity();
+        activity();
     }
     return _state;
 }

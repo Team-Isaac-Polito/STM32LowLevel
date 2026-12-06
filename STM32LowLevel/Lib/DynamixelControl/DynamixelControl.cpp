@@ -9,33 +9,33 @@
 #include "CanWrapper.h"
 #include "Debug.h"
 
-const uint8_t DynamixelControl::_tractionIds[2] = {SERVO_TRACTION_R_ID, SERVO_TRACTION_L_ID};
+const uint8_t DynamixelControl::tractionIds[2] = {SERVO_TRACTION_R_ID, SERVO_TRACTION_L_ID};
 
 #ifdef MODC_ARM
-const uint8_t DynamixelControl::_armMotionMotorIds[6] = {SERVO_ARM_1A_PITCH_ID,
-                                                         SERVO_ARM_1B_PITCH_ID,
-                                                         SERVO_ARM_2_PITCH_ID,
-                                                         SERVO_ARM_3_ROLL_ID,
-                                                         SERVO_ARM_4_PITCH_ID,
-                                                         SERVO_ARM_5_ROLL_ID};
+const uint8_t DynamixelControl::armMotionMotorIds[6] = {SERVO_ARM_1A_PITCH_ID,
+                                                        SERVO_ARM_1B_PITCH_ID,
+                                                        SERVO_ARM_2_PITCH_ID,
+                                                        SERVO_ARM_3_ROLL_ID,
+                                                        SERVO_ARM_4_PITCH_ID,
+                                                        SERVO_ARM_5_ROLL_ID};
 
-const uint8_t DynamixelControl::_armIds[7] = {SERVO_ARM_1A_PITCH_ID,
-                                              SERVO_ARM_1B_PITCH_ID,
-                                              SERVO_ARM_2_PITCH_ID,
-                                              SERVO_ARM_3_ROLL_ID,
-                                              SERVO_ARM_4_PITCH_ID,
-                                              SERVO_ARM_5_ROLL_ID,
-                                              SERVO_ARM_6_BEAK_ID};
+const uint8_t DynamixelControl::armIds[7] = {SERVO_ARM_1A_PITCH_ID,
+                                             SERVO_ARM_1B_PITCH_ID,
+                                             SERVO_ARM_2_PITCH_ID,
+                                             SERVO_ARM_3_ROLL_ID,
+                                             SERVO_ARM_4_PITCH_ID,
+                                             SERVO_ARM_5_ROLL_ID,
+                                             SERVO_ARM_6_BEAK_ID};
 
-const uint8_t DynamixelControl::_beakId[1] = {SERVO_ARM_6_BEAK_ID};
+const uint8_t DynamixelControl::beakId[1] = {SERVO_ARM_6_BEAK_ID};
 
-const int32_t DynamixelControl::_armDefaults[7] = ARM_DEFAULT_HOME;
+const int32_t DynamixelControl::armDefaults[7] = ARM_DEFAULT_HOME;
 #endif // MODC_ARM
 
 #ifdef MODC_JOINT
-const uint8_t DynamixelControl::_jointIds[2] = {SERVO_JOINT_LEFT_ID, SERVO_JOINT_RIGHT_ID};
+const uint8_t DynamixelControl::jointIds[2] = {SERVO_JOINT_LEFT_ID, SERVO_JOINT_RIGHT_ID};
 
-const uint8_t DynamixelControl::_jointRollId[1] = {SERVO_JOINT_ROLL_ID};
+const uint8_t DynamixelControl::jointRollId[1] = {SERVO_JOINT_ROLL_ID};
 #endif // MODC_JOINT
 
 #ifdef MODC_CABLE_ROL
@@ -132,16 +132,16 @@ DynamixelControl::MotorGroup DynamixelControl::motorGroup(Group group)
     switch (group)
     {
         case Group::Traction:
-            return {_tractionIds, sizeof(_tractionIds)};
+            return {tractionIds, sizeof(tractionIds)};
 #ifdef MODC_ARM
         case Group::Arm:
-            return {_armIds, sizeof(_armIds)};
+            return {armIds, sizeof(armIds)};
 #endif
 #ifdef MODC_JOINT
         case Group::Joint:
-            return {_jointIds, sizeof(_jointIds)};
+            return {jointIds, sizeof(jointIds)};
         case Group::JointRoll:
-            return {_jointRollId, sizeof(_jointRollId)};
+            return {jointRollId, sizeof(jointRollId)};
 #endif
 #ifdef MODC_CABLE_ROL
         case Group::Cable:
@@ -300,7 +300,7 @@ bool DynamixelControl::tryStop()
 #ifdef MODC_ARM
     if (_stopArm && (!_stopTraction || _preferArmStop))
     {
-        if (claimRequest(Owner::Stop, _dxl.startVelocity(_armMotionMotorIds, sizeof(_armMotionMotorIds), zero)))
+        if (claimRequest(Owner::Stop, _dxl.startVelocity(armMotionMotorIds, sizeof(armMotionMotorIds), zero)))
         {
             _stopWasArm = true;
             _preferArmStop = false;
@@ -309,7 +309,7 @@ bool DynamixelControl::tryStop()
         return false;
     }
 #endif
-    if (_stopTraction && claimRequest(Owner::Stop, _dxl.startVelocity(_tractionIds, sizeof(_tractionIds), zero)))
+    if (_stopTraction && claimRequest(Owner::Stop, _dxl.startVelocity(tractionIds, sizeof(tractionIds), zero)))
     {
 #ifdef MODC_ARM
         _stopWasArm = false;
@@ -345,7 +345,7 @@ bool DynamixelControl::tryMotion()
                 if (_tractionGoalPending && !maintenanceAffects(Group::Traction))
                 {
                     sent =
-                        claimRequest(Owner::Motion, _dxl.startVelocity(_tractionIds, sizeof(_tractionIds), _speedsDxl));
+                        claimRequest(Owner::Motion, _dxl.startVelocity(tractionIds, sizeof(tractionIds), _speedsDxl));
                     if (sent)
                     {
                         _tractionGoalPending = false;
@@ -358,7 +358,7 @@ bool DynamixelControl::tryMotion()
                 {
                     sent = claimRequest(
                         Owner::Motion,
-                        _dxl.startVelocity(_armMotionMotorIds, sizeof(_armMotionMotorIds), _armVelocityPending));
+                        _dxl.startVelocity(armMotionMotorIds, sizeof(armMotionMotorIds), _armVelocityPending));
                     if (sent)
                     {
                         _armVelocityGoalPending = false;
@@ -502,7 +502,7 @@ bool DynamixelControl::tryFeedback(uint32_t now)
             }
             return submitRead(
                 Owner::Feedback,
-                _feedback == FeedbackStep::ArmVelocity ? MotorGroup{_armMotionMotorIds, sizeof(_armMotionMotorIds)}
+                _feedback == FeedbackStep::ArmVelocity ? MotorGroup{armMotionMotorIds, sizeof(armMotionMotorIds)}
                                                        : motorGroup(Group::Arm),
                 _feedback == FeedbackStep::ArmVelocity ? DxlRegister::PresentVelocity : DxlRegister::HardwareError);
 #endif
@@ -582,7 +582,7 @@ void DynamixelControl::finishFeedback(bool ok)
             case FeedbackStep::ArmVelocity:
             {
                 int32_t raw[6] = {};
-                if (getGroupResults({_armMotionMotorIds, sizeof(_armMotionMotorIds)}, raw))
+                if (getGroupResults({armMotionMotorIds, sizeof(armMotionMotorIds)}, raw))
                 {
                     float velocity[6];
                     for (uint8_t i = 0; i < 6U; ++i)
@@ -621,7 +621,7 @@ void DynamixelControl::finishFeedback(bool ok)
             case FeedbackStep::JointRoll:
             {
                 int32_t pos = 0;
-                if (_dxl.result(_jointRollId[0], pos))
+                if (_dxl.result(jointRollId[0], pos))
                 {
                     float angle = (static_cast<float>(pos) - _jointPos0Mot2) * DXL_TO_RAD;
                     _can.sendMessage(JOINT_ROLL_2_FEEDBACK, &angle, 4U);
@@ -665,7 +665,7 @@ bool DynamixelControl::tryBeak(uint32_t now)
     {
         return false;
     }
-    const MotorGroup group{_beakId, sizeof(_beakId)};
+    const MotorGroup group{beakId, sizeof(beakId)};
     if (_beakCommandPending)
     {
         _activeBeakCommand = _beakCommand;
@@ -759,7 +759,7 @@ void DynamixelControl::finishBeak(bool ok, uint32_t now)
             _beakIO = BeakIO::Idle;
             break;
         case BeakIO::GripLoad:
-            if (_dxl.result(_beakId[0], _beakLoad))
+            if (_dxl.result(beakId[0], _beakLoad))
             {
                 _beakIO = BeakIO::GripPosition;
             }
@@ -772,7 +772,7 @@ void DynamixelControl::finishBeak(bool ok, uint32_t now)
         case BeakIO::OpenPosition:
         {
             int32_t pos = 0;
-            const bool valid = _dxl.result(_beakId[0], pos);
+            const bool valid = _dxl.result(beakId[0], pos);
             if (_beakIO == BeakIO::GripPosition && valid &&
                 (std::abs(_beakLoad) >= BEAK_LOAD_THRESHOLD ||
                  std::fabs(static_cast<float>(pos) - BEAK_POS_CLOSE) <= BEAK_POS_TOLERANCE ||
@@ -806,7 +806,7 @@ void DynamixelControl::finishBeak(bool ok, uint32_t now)
         case BeakIO::HoldLoad:
         {
             int16_t load = 0;
-            if (_dxl.result(_beakId[0], load))
+            if (_dxl.result(beakId[0], load))
             {
                 int32_t pwm = BEAK_HOLD_PWM + BEAK_HOLD_KP * (BEAK_HOLD_TARGET_LOAD - std::abs(load));
                 pwm = pwm < BEAK_HOLD_MIN_PWM ? BEAK_HOLD_MIN_PWM : pwm;
@@ -823,7 +823,7 @@ void DynamixelControl::finishBeak(bool ok, uint32_t now)
         case BeakIO::HoldTemperature:
         {
             uint8_t temp = 0U;
-            if (!_dxl.result(_beakId[0], temp) || temp >= BEAK_TEMP_LIMIT)
+            if (!_dxl.result(beakId[0], temp) || temp >= BEAK_TEMP_LIMIT)
             {
                 _beakPWM = BEAK_HOLD_MIN_PWM;
             }
@@ -833,7 +833,7 @@ void DynamixelControl::finishBeak(bool ok, uint32_t now)
         case BeakIO::HoldError:
         {
             uint8_t error = 0U;
-            if (!_dxl.result(_beakId[0], error) || error != 0U)
+            if (!_dxl.result(beakId[0], error) || error != 0U)
             {
                 _beakState = BeakState::Idle;
                 _beakIO = BeakIO::SafePWM;
@@ -1150,7 +1150,7 @@ bool DynamixelControl::tryConfiguration(uint32_t now)
 #ifdef MODC_ARM
             if (kind == Group::Arm)
             {
-                return configWrite({_beakId, sizeof(_beakId)}, DxlRegister::GoalPWM, value);
+                return configWrite({beakId, sizeof(beakId)}, DxlRegister::GoalPWM, value);
             }
 #endif
             nextConfigStep(now);
@@ -1175,16 +1175,16 @@ bool DynamixelControl::tryConfiguration(uint32_t now)
 #ifdef MODC_ARM
             if (kind == Group::Arm)
             {
-                _armPos0Mot1Lr[0] = _armDefaults[0];
-                _armPos0Mot1Lr[1] = _armDefaults[1];
-                _armPos0Mot2 = _armDefaults[2];
-                _armPos0Mot3 = _armDefaults[3];
-                _armPos0Mot4 = _armDefaults[4];
-                _armPos0Mot5 = _armDefaults[5];
-                _armPos0Mot6 = _armDefaults[6];
+                _armPos0Mot1Lr[0] = armDefaults[0];
+                _armPos0Mot1Lr[1] = armDefaults[1];
+                _armPos0Mot2 = armDefaults[2];
+                _armPos0Mot3 = armDefaults[3];
+                _armPos0Mot4 = armDefaults[4];
+                _armPos0Mot5 = armDefaults[5];
+                _armPos0Mot6 = armDefaults[6];
                 (void)loadHomePositions();
                 value[0] = static_cast<uint32_t>(_armPos0Mot6);
-                return configWrite({_beakId, sizeof(_beakId)}, DxlRegister::GoalPosition, value);
+                return configWrite({beakId, sizeof(beakId)}, DxlRegister::GoalPosition, value);
             }
 #endif
             nextConfigStep(now);
@@ -1352,7 +1352,7 @@ bool DynamixelControl::tryMaintenance(uint32_t now)
                 return false;
             }
             return submitRead(
-                Owner::Maintenance, {_armMotionMotorIds, sizeof(_armMotionMotorIds)}, DxlRegister::PresentPosition);
+                Owner::Maintenance, {armMotionMotorIds, sizeof(armMotionMotorIds)}, DxlRegister::PresentPosition);
         case MaintenanceState::HomeWrite:
             if (now - _maintenance.homeStarted >= HOME_TIMEOUT_MS && !_maintenance.homeReached)
             {
@@ -1361,7 +1361,7 @@ bool DynamixelControl::tryMaintenance(uint32_t now)
             }
             return claimRequest(
                 Owner::Maintenance,
-                _dxl.startVelocity(_armMotionMotorIds, sizeof(_armMotionMotorIds), _maintenance.homeVelocity));
+                _dxl.startVelocity(armMotionMotorIds, sizeof(armMotionMotorIds), _maintenance.homeVelocity));
 #endif
         case MaintenanceState::CaptureRead:
             return submitRead(Owner::Maintenance, group, DxlRegister::PresentPosition);
@@ -1481,7 +1481,7 @@ void DynamixelControl::finishMaintenanceRequest(bool ok, uint32_t now)
         case MaintenanceState::HomeRead:
         {
             int32_t pos[6] = {};
-            if (!getGroupResults({_armMotionMotorIds, sizeof(_armMotionMotorIds)}, pos))
+            if (!getGroupResults({armMotionMotorIds, sizeof(armMotionMotorIds)}, pos))
             {
                 failMaintenance();
                 return;

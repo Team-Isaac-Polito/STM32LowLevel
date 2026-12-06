@@ -774,7 +774,7 @@ class DynamixelLL
     uint8_t _allowAlert = 0;                           ///< Bitmask of responders allowed to report Alert.
     bool _quiet = false;                               ///< Recovery guard after a transport error.
     uint32_t _failedAt = 0;                            ///< Tick of the last transport failure.
-    static void (*_activity)();                        ///< Optional foreground activity callback.
+    static void (*activity)();                         ///< Optional foreground activity callback.
 
     /**
      * @brief Look up the width of a known control-table register.

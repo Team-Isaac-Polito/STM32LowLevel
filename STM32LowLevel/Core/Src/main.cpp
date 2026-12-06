@@ -694,7 +694,7 @@ void assert_failed(uint8_t* file, uint32_t line)
 /**
  * @brief  FDCAN error callback — handles bus-off and error states.
  *         Called by the HAL when FDCAN error interrupts fire.
- * @param  hfdcan: FDCAN handle
+ * @param  hfdcan FDCAN handle
  */
 void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef* hfdcan)
 {

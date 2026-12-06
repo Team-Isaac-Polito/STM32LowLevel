@@ -227,7 +227,7 @@ void fail(Bus& b)
     stopRx(b);
     LL_GPIO_ResetOutputPin(b.dirPort, b.dirPin);
     b.fault = true;
-    b.state = DXL_DMA_ERROR;
+    b.state = DxlDmaError;
     __set_PRIMASK(primask);
 }
 
@@ -378,7 +378,7 @@ void acceptByte(Bus& b, uint8_t value)
 void txIrq(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
-    if (!b || b->state != DXL_DMA_SENDING)
+    if (!b || b->state != DxlDmaSending)
     {
         return;
     }
@@ -406,7 +406,7 @@ void txIrq(USART_TypeDef* uart)
 void rxIrq(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
-    if (!b || b->state != DXL_DMA_RECEIVING)
+    if (!b || b->state != DxlDmaReceiving)
     {
         return;
     }
@@ -459,26 +459,26 @@ void uartIrq(USART_TypeDef* uart)
     if (LL_USART_IsEnabledIT_TC(uart) && LL_USART_IsActiveFlag_TC(uart))
     {
         LL_USART_ClearFlag_TC(uart);
-        if (b->state == DXL_DMA_SENDING)
+        if (b->state == DxlDmaSending)
         {
             stopTx(*b);
             if (b->expected != 0)
             {
                 startRx(*b);
                 LL_GPIO_ResetOutputPin(b->dirPort, b->dirPin);
-                b->state = DXL_DMA_RECEIVING;
+                b->state = DxlDmaReceiving;
             }
             else
             {
                 LL_GPIO_ResetOutputPin(b->dirPort, b->dirPin);
-                b->state = DXL_DMA_COMPLETE;
+                b->state = DxlDmaComplete;
             }
         }
     }
     if (LL_USART_IsActiveFlag_IDLE(uart))
     {
         LL_USART_ClearFlag_IDLE(uart);
-        if (b->state == DXL_DMA_RECEIVING)
+        if (b->state == DxlDmaReceiving)
         {
             b->rxReady = true;
         }
@@ -499,7 +499,7 @@ void uartIrq(USART_TypeDef* uart)
         LL_USART_ClearFlag_NE(uart);
         error = true;
     }
-    if (error && b->state == DXL_DMA_RECEIVING)
+    if (error && b->state == DxlDmaReceiving)
     {
         fail(*b);
     }
@@ -584,10 +584,10 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
     // Claim the whole request/response period, not merely the TX period.
     const uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    const bool available = b->state == DXL_DMA_IDLE;
+    const bool available = b->state == DxlDmaIdle;
     if (available)
     {
-        b->state = DXL_DMA_SENDING;
+        b->state = DxlDmaSending;
     }
     __set_PRIMASK(primask);
     if (!available)
@@ -632,17 +632,17 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
 extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
-    if (!b || b->state == DXL_DMA_ERROR)
+    if (!b || b->state == DxlDmaError)
     {
-        return DXL_DMA_ERROR;
+        return DxlDmaError;
     }
     const DxlDmaState current = b->state;
-    if (current == DXL_DMA_IDLE || current == DXL_DMA_COMPLETE)
+    if (current == DxlDmaIdle || current == DxlDmaComplete)
     {
         return current;
     }
     const bool due = HAL_GetTick() - b->started >= b->timeout;
-    if (!due && (current != DXL_DMA_RECEIVING || !b->rxReady))
+    if (!due && (current != DxlDmaReceiving || !b->rxReady))
     {
         return b->state;
     }
@@ -652,30 +652,30 @@ extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
     const bool ready = b->rxReady || due;
     b->rxReady = false;
     __set_PRIMASK(primask);
-    if (b->state == DXL_DMA_RECEIVING && ready)
+    if (b->state == DxlDmaReceiving && ready)
     {
         const uint32_t first = b->consumed;
         const uint32_t end = produced(*b);
         if (b->fault || end < first || end - first > RX_CAPACITY)
         {
             fail(*b);
-            return DXL_DMA_ERROR;
+            return DxlDmaError;
         }
-        while (b->consumed != end && b->state == DXL_DMA_RECEIVING && b->received < b->expected)
+        while (b->consumed != end && b->state == DxlDmaReceiving && b->received < b->expected)
         {
             acceptByte(*b, b->rx[b->consumed % RX_CAPACITY]);
             ++b->consumed;
             if (b->fault)
             {
                 fail(*b);
-                return DXL_DMA_ERROR;
+                return DxlDmaError;
             }
         }
 
         // DMA may have overwritten the oldest byte during foreground parsing.
         // Validate the entire batch before exposing any newly parsed frames.
         __disable_irq();
-        if (b->state == DXL_DMA_RECEIVING)
+        if (b->state == DxlDmaReceiving)
         {
             const uint32_t latest = produced(*b);
             if (b->fault || latest < end || latest - first > RX_CAPACITY || LL_USART_IsActiveFlag_ORE(uart) ||
@@ -686,14 +686,14 @@ extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
             else if (b->received == b->expected)
             {
                 stopRx(*b);
-                b->state = DXL_DMA_COMPLETE;
+                b->state = DxlDmaComplete;
             }
         }
         __set_PRIMASK(primask);
     }
     // Drain data already captured before declaring the transaction timed out.
     __disable_irq();
-    if ((b->state == DXL_DMA_SENDING || b->state == DXL_DMA_RECEIVING) && due)
+    if ((b->state == DxlDmaSending || b->state == DxlDmaReceiving) && due)
     {
         fail(*b);
     }
@@ -704,16 +704,16 @@ extern "C" DxlDmaState dxlDmaService(USART_TypeDef* uart)
 extern "C" bool dxlDmaReadFrame(USART_TypeDef* uart, uint8_t* frame, uint16_t* length)
 {
     Bus* b = findBus(uart);
-    if (!b || !frame || !length || b->fault || b->state == DXL_DMA_ERROR || b->read >= b->received)
+    if (!b || !frame || !length || b->fault || b->state == DxlDmaError || b->read >= b->received)
     {
         return false;
     }
     const RawFrame& result = b->replies[b->read++];
     *length = result.length;
     memcpy(frame, result.bytes, result.length);
-    if (b->state == DXL_DMA_COMPLETE && b->read == b->received)
+    if (b->state == DxlDmaComplete && b->read == b->received)
     {
-        b->state = DXL_DMA_IDLE;
+        b->state = DxlDmaIdle;
     }
     return true;
 }
@@ -730,7 +730,7 @@ extern "C" void dxlDmaCancel(USART_TypeDef* uart)
     stopTx(*b);
     stopRx(*b);
     LL_GPIO_ResetOutputPin(b->dirPort, b->dirPin);
-    b->state = DXL_DMA_IDLE;
+    b->state = DxlDmaIdle;
     b->fault = false;
     b->expected = b->received = b->read = 0;
     __set_PRIMASK(primask);
