@@ -83,6 +83,7 @@ enum class Led : uint8_t
 
 // CAN
 static CanWrapper canW;
+static DynamixelControl motorControl(canW, USART2);
 
 // Debug
 extern SerialDebug debug;
@@ -341,7 +342,7 @@ extern "C" int main(void)
                                    0);
     LOG_INFO("[main] FDCAN error interrupts enabled\n");
 
-    MotorControl::start(canW, HAL_GetTick());
+    motorControl.start(HAL_GetTick());
     LOG_INFO("[main] Peripherals ready; starting motor initialization FSM\n");
 
     /* USER CODE END 2 */
@@ -358,14 +359,14 @@ extern "C" int main(void)
         if (canActive && now - timeData > CAN_TIMEOUT)
         {
             canActive = false;
-            MotorControl::stop();
+            motorControl.stop();
             LOG_WARN("[main] CAN timeout, stop setpoints queued\n");
         }
         if (canW.readMessage(&msgId, msgData))
         {
-            if (MotorControl::ready() || msgId == TORQUE_ENABLE_DISABLE)
+            if (motorControl.ready() || msgId == TORQUE_ENABLE_DISABLE)
             {
-                if (MotorControl::ready())
+                if (motorControl.ready())
                 {
                     timeData = now;
                     canActive = true;
@@ -378,7 +379,7 @@ extern "C" int main(void)
                 else
 #endif
                 {
-                    MotorControl::command(msgId, msgData);
+                    motorControl.command(msgId, msgData);
                 }
             }
             if (now - ledCanLastToggle >= 100U)
@@ -389,7 +390,7 @@ extern "C" int main(void)
         }
 
         // All motor transactions advance by one bounded foreground step.
-        MotorControl::tick(now);
+        motorControl.tick(now);
 
         if (now - timeBat >= DT_BAT)
         {

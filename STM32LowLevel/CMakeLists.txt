@@ -53,7 +53,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/DynamixelControl.cpp
+    # Add user sources here
 )
 
 # Debug library (UART5 LL backend)
@@ -106,6 +106,16 @@ target_include_directories(can_lib PUBLIC
 )
 target_link_libraries(can_lib PUBLIC stm32cubemx debug_lib)
 
+# RESEQ Dynamixel application FSMs
+add_library(dynamixel_control_lib STATIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/Lib/DynamixelControl/DynamixelControl.cpp
+)
+target_include_directories(dynamixel_control_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/Lib/DynamixelControl
+    ${CMAKE_CURRENT_SOURCE_DIR}/Inc
+)
+target_link_libraries(dynamixel_control_lib PUBLIC dynamixel_lib can_lib)
+
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Shared headers: mod_config.h, definitions.h, communication.h
@@ -134,6 +144,8 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
 )
 # can_lib needs MODULE_DEFINE to resolve CAN_ID in mod_config.h
 target_compile_definitions(can_lib PRIVATE MODULE_DEFINE=${MODULE_DEFINE})
+# The controller header and implementation must use the same module layout.
+target_compile_definitions(dynamixel_control_lib PUBLIC MODULE_DEFINE=${MODULE_DEFINE})
 
 # AS5048B AbsoluteEncoder library (I2C1 LL polling)
 add_library(encoder_lib STATIC
@@ -238,6 +250,7 @@ endif()
 target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
     debug_lib
+    dynamixel_control_lib
     dynamixel_lib
     dynamixeldma
     can_lib

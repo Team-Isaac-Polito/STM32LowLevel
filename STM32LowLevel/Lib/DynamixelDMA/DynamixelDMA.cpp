@@ -14,41 +14,48 @@ constexpr uint8_t STATUS_INST = 0x55;
 constexpr uint8_t SYNC_READ_INST = 0x82;
 constexpr uint8_t BULK_READ_INST = 0x92;
 
+/** @brief One CRC-validated status frame, retained until consumed by foreground code. */
 struct RawFrame
 {
     uint16_t length;
     uint8_t bytes[DXL_DMA_MAX_FRAME];
 };
+/** @brief Per-USART hardware mapping, owned buffers and transaction state. */
 struct Bus
 {
-    USART_TypeDef* uart;
-    uint32_t txCh;
-    uint32_t rxCh;
-    GPIO_TypeDef* dirPort;
-    uint32_t dirPin;
-    alignas(4) uint8_t tx[DXL_DMA_MAX_PACKET];
-    alignas(4) uint8_t rx[RX_CAPACITY];
-    RawFrame replies[DXL_DMA_MAX_REPLIES];
-    volatile DxlDmaState state;
-    volatile bool fault;
-    volatile bool rxReady;
-    volatile uint32_t wraps;
-    uint32_t consumed;
-    uint32_t started;
-    uint32_t timeout;
-    uint16_t frameLength;
-    uint16_t frameTarget;
-    uint8_t scratch[DXL_DMA_MAX_FRAME];
-    uint8_t expected;
-    uint8_t expectedIds[DXL_DMA_MAX_REPLIES];
-    uint8_t received;
-    uint8_t read;
+    USART_TypeDef* uart; ///< USART peripheral.
+    uint32_t txCh; ///< TX DMA1 channel.
+    uint32_t rxCh; ///< RX DMA1 channel.
+    GPIO_TypeDef* dirPort; ///< Half-duplex transceiver direction port.
+    uint32_t dirPin; ///< Half-duplex transceiver direction pin.
+    alignas(4) uint8_t tx[DXL_DMA_MAX_PACKET]; ///< Owned TX packet; remains valid until DMA completes.
+    alignas(4) uint8_t rx[RX_CAPACITY]; ///< Circular DMA RX buffer.
+    RawFrame replies[DXL_DMA_MAX_REPLIES]; ///< Validated status frames awaiting foreground consumption.
+    volatile DxlDmaState state; ///< Shared transaction state.
+    volatile bool fault; ///< ISR/foreground transport error latch.
+    volatile bool rxReady; ///< New RX event pending foreground parsing.
+    volatile uint32_t wraps; ///< Number of complete RX buffer revolutions.
+    uint32_t consumed; ///< Total RX bytes consumed by the parser.
+    uint32_t started; ///< Transaction start tick.
+    uint32_t timeout; ///< Total transaction timeout in milliseconds.
+    uint16_t frameLength; ///< Bytes currently assembled in scratch.
+    uint16_t frameTarget; ///< Expected total frame length, once known.
+    uint8_t scratch[DXL_DMA_MAX_FRAME]; ///< Packet under assembly.
+    uint8_t expected; ///< Expected status reply count.
+    uint8_t expectedIds[DXL_DMA_MAX_REPLIES]; ///< Expected responder IDs.
+    uint8_t received; ///< Validated status frames captured.
+    uint8_t read; ///< Status frames consumed by foreground.
 };
 
 // These are the two independent hardware buses, not two implementations.
 Bus buses[2] = {{USART2, LL_DMA_CHANNEL_1, LL_DMA_CHANNEL_2, GPIOA, LL_GPIO_PIN_1},
                 {USART3, LL_DMA_CHANNEL_3, LL_DMA_CHANNEL_4, GPIOB, LL_GPIO_PIN_14}};
 
+/**
+ * @brief Find the transport context associated with a USART.
+ * @param uart USART peripheral.
+ * @return Matching bus, or nullptr for an unsupported USART.
+ */
 Bus* findBus(USART_TypeDef* uart)
 {
     for (auto& bus : buses)
@@ -60,6 +67,11 @@ Bus* findBus(USART_TypeDef* uart)
     }
     return nullptr;
 }
+
+/**
+ * @brief Clear all TX DMA flags for the selected channel.
+ * @param b Bus context.
+ */
 void clearTxFlags(Bus& b)
 {
     if (b.uart == USART2)
@@ -71,6 +83,11 @@ void clearTxFlags(Bus& b)
         LL_DMA_ClearFlag_GI3(DMA1);
     }
 }
+
+/**
+ * @brief Clear all RX DMA flags before arming reception.
+ * @param b Bus context.
+ */
 void clearRxFlags(Bus& b)
 {
     if (b.uart == USART2)
@@ -82,26 +99,61 @@ void clearRxFlags(Bus& b)
         LL_DMA_ClearFlag_GI4(DMA1);
     }
 }
+
+/**
+ * @brief Read the TX DMA transfer-error flag.
+ * @param b Bus context.
+ * @return True if TE is set.
+ */
 bool txError(Bus& b)
 {
     return b.uart == USART2 ? LL_DMA_IsActiveFlag_TE1(DMA1) : LL_DMA_IsActiveFlag_TE3(DMA1);
 }
+
+/**
+ * @brief Read the TX DMA transfer-complete flag.
+ * @param b Bus context.
+ * @return True if TC is set.
+ */
 bool txComplete(Bus& b)
 {
     return b.uart == USART2 ? LL_DMA_IsActiveFlag_TC1(DMA1) : LL_DMA_IsActiveFlag_TC3(DMA1);
 }
+
+/**
+ * @brief Read the RX DMA transfer-error flag.
+ * @param b Bus context.
+ * @return True if TE is set.
+ */
 bool rxError(Bus& b)
 {
     return b.uart == USART2 ? LL_DMA_IsActiveFlag_TE2(DMA1) : LL_DMA_IsActiveFlag_TE4(DMA1);
 }
+
+/**
+ * @brief Read the RX DMA transfer-complete flag.
+ * @param b Bus context.
+ * @return True if TC is set.
+ */
 bool rxComplete(Bus& b)
 {
     return b.uart == USART2 ? LL_DMA_IsActiveFlag_TC2(DMA1) : LL_DMA_IsActiveFlag_TC4(DMA1);
 }
+
+/**
+ * @brief Read the RX DMA half-transfer flag.
+ * @param b Bus context.
+ * @return True if HT is set.
+ */
 bool rxHalf(Bus& b)
 {
     return b.uart == USART2 ? LL_DMA_IsActiveFlag_HT2(DMA1) : LL_DMA_IsActiveFlag_HT4(DMA1);
 }
+
+/**
+ * @brief Disable TX DMA requests, channel and completion/error interrupts.
+ * @param b Bus context.
+ */
 void stopTx(Bus& b)
 {
     LL_USART_DisableDMAReq_TX(b.uart);
@@ -111,6 +163,11 @@ void stopTx(Bus& b)
     LL_DMA_DisableChannel(DMA1, b.txCh);
     clearTxFlags(b);
 }
+
+/**
+ * @brief Disable RX DMA requests, channel and reception interrupts.
+ * @param b Bus context.
+ */
 void stopRx(Bus& b)
 {
     LL_USART_DisableDMAReq_RX(b.uart);
@@ -122,6 +179,11 @@ void stopRx(Bus& b)
     LL_DMA_DisableChannel(DMA1, b.rxCh);
     clearRxFlags(b);
 }
+
+/**
+ * @brief Reset RX accounting and arm circular DMA and USART receive interrupts.
+ * @param b Bus context.
+ */
 void startRx(Bus& b)
 {
     stopRx(b);
@@ -151,6 +213,12 @@ void startRx(Bus& b)
     LL_USART_EnableIT_IDLE(b.uart);
     LL_USART_EnableIT_ERROR(b.uart);
 }
+
+/**
+ * @brief Stop the active transaction and mark a transport error.
+ * @param b Bus context.
+ * @note Preserves the caller's interrupt mask and returns the transceiver to RX.
+ */
 void fail(Bus& b)
 {
     const uint32_t primask = __get_PRIMASK();
@@ -164,6 +232,11 @@ void fail(Bus& b)
 }
 
 // Retry if TC changes across the CNDTR read or the counter is reloading.
+/**
+ * @brief Take a bounded snapshot of the circular DMA producer count.
+ * @param b Bus context.
+ * @return Total bytes produced; marks the bus faulty if a stable snapshot is unavailable.
+ */
 uint32_t produced(Bus& b)
 {
     const uint32_t primask = __get_PRIMASK();
@@ -197,6 +270,11 @@ uint32_t produced(Bus& b)
 // Incremental framing; no CPU read of USART RDR while RX DMA is active.
 // Decode only complete responses; malformed/echo frames do not consume
 // one of the expected reply slots.
+/**
+ * @brief Check status instruction, responder ID, duplicate ID and packet CRC.
+ * @param b Bus context containing the assembled frame.
+ * @return True if the status frame can be accepted.
+ */
 bool validStatus(Bus& b)
 {
     if (b.scratch[7] != STATUS_INST)
@@ -235,6 +313,11 @@ bool validStatus(Bus& b)
     return transmitted == computed;
 }
 
+/**
+ * @brief Advance the packet framing state by one already-received byte.
+ * @param b Bus context.
+ * @param value Next RX byte.
+ */
 void acceptByte(Bus& b, uint8_t value)
 {
     if (b.frameLength < 4)
@@ -287,6 +370,11 @@ void acceptByte(Bus& b, uint8_t value)
         b.frameTarget = 0;
     }
 }
+
+/**
+ * @brief Handle TX DMA completion/error and arm USART TC after the final byte.
+ * @param uart USART peripheral.
+ */
 void txIrq(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
@@ -310,6 +398,11 @@ void txIrq(USART_TypeDef* uart)
         LL_USART_EnableIT_TC(uart);
     }
 }
+
+/**
+ * @brief Handle RX half-transfer/wrap/error and notify foreground parsing.
+ * @param uart USART peripheral.
+ */
 void rxIrq(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);
@@ -351,6 +444,11 @@ void rxIrq(USART_TypeDef* uart)
     }
     b->rxReady = true;
 }
+
+/**
+ * @brief Handle wire-level TX completion, RX idle detection and USART errors.
+ * @param uart USART peripheral.
+ */
 void uartIrq(USART_TypeDef* uart)
 {
     Bus* b = findBus(uart);

@@ -23,8 +23,12 @@ constexpr uint32_t RECOVERY_MS = 2U;
 constexpr uint16_t MAX_INSTRUCTION = 14U + 5U * DXL_DMA_MAX_REPLIES;
 constexpr uint8_t MAX_BULK_WRITE_IDS = (DXL_DMA_MAX_PACKET - 10U) / 6U;
 
-// All data are copied before DMA starts. No caller buffer must survive submission.
-
+/**
+ * @brief Populate the fixed header, ID and instruction fields.
+ * @param packet Destination instruction buffer.
+ * @param id Servo or broadcast ID.
+ * @param instruction Protocol 2.0 instruction byte.
+ */
 void header(uint8_t* packet, uint8_t id, uint8_t instruction)
 {
     packet[0] = 0xFFU;
@@ -35,6 +39,13 @@ void header(uint8_t* packet, uint8_t id, uint8_t instruction)
     packet[7] = instruction;
 }
 
+/**
+ * @brief Validate a bounded group of distinct unicast servo IDs.
+ * @param ids ID array.
+ * @param count Number of entries.
+ * @param limit Maximum allowed entries.
+ * @return True for a valid group.
+ */
 bool validIds(const uint8_t* ids, uint8_t count, uint8_t limit = DXL_DMA_MAX_REPLIES)
 {
     if (!ids || count == 0U || count > limit)
@@ -60,6 +71,16 @@ bool validIds(const uint8_t* ids, uint8_t count, uint8_t limit = DXL_DMA_MAX_REP
 } // namespace
 
 void (*DynamixelLL::_activity)() = nullptr;
+
+DynamixelLL::DynamixelLL(USART_TypeDef* uart)
+    : _uart(uart)
+{
+}
+
+void DynamixelLL::setActivityCallback(void (*callback)())
+{
+    _activity = callback;
+}
 
 uint8_t DynamixelLL::width(DxlRegister reg)
 {
@@ -99,8 +120,12 @@ bool DynamixelLL::ready() const
            (!_quiet || HAL_GetTick() - _failedAt >= RECOVERY_MS);
 }
 
-bool DynamixelLL::startPacket(const uint8_t* packet, uint16_t length, const uint8_t* ids,
-                              uint8_t replies, const uint8_t* widths, uint8_t allowAlert)
+bool DynamixelLL::startPacket(const uint8_t* packet,
+                              uint16_t length,
+                              const uint8_t* ids,
+                              uint8_t replies,
+                              const uint8_t* widths,
+                              uint8_t allowAlert)
 {
     if (!ready() || length < 10U || length > DXL_DMA_MAX_PACKET ||
         (replies != 0U && (!validIds(ids, replies) || !widths)))
@@ -190,14 +215,17 @@ bool DynamixelLL::startRead(const uint8_t* ids, uint8_t count, uint16_t address,
     return startPacket(packet, count == 1U ? 14U : 14U + count, ids, count, widths, alerts);
 }
 
-bool DynamixelLL::startWrite(const uint8_t* ids, uint8_t count, DxlRegister reg,
-                             const uint32_t* values, bool broadcast)
+bool DynamixelLL::startWrite(const uint8_t* ids, uint8_t count, DxlRegister reg, const uint32_t* values, bool broadcast)
 {
     return startWrite(ids, count, static_cast<uint16_t>(reg), width(reg), values, broadcast);
 }
 
-bool DynamixelLL::startWrite(const uint8_t* ids, uint8_t count, uint16_t address, uint8_t size,
-                             const uint32_t* values, bool broadcast)
+bool DynamixelLL::startWrite(const uint8_t* ids,
+                             uint8_t count,
+                             uint16_t address,
+                             uint8_t size,
+                             const uint32_t* values,
+                             bool broadcast)
 {
     if (!ready() || !validIds(ids, count) || !values || size == 0U || size > 4U)
     {
@@ -229,6 +257,16 @@ bool DynamixelLL::startWrite(const uint8_t* ids, uint8_t count, uint16_t address
     return startPacket(packet, index + 2U, ids, sync ? 0U : 1U, &responseWidth);
 }
 
+bool DynamixelLL::setGoalVelocityRpm(uint8_t id, float rpm)
+{
+    return startVelocity(&id, 1U, &rpm);
+}
+
+bool DynamixelLL::setGoalVelocityRpm(const uint8_t* ids, uint8_t count, const float* rpm)
+{
+    return startVelocity(ids, count, rpm);
+}
+
 bool DynamixelLL::startVelocity(const uint8_t* ids, uint8_t count, const float* rpm)
 {
     if (!ready() || !validIds(ids, count) || !rpm)
@@ -244,6 +282,11 @@ bool DynamixelLL::startVelocity(const uint8_t* ids, uint8_t count, const float* 
         raw[i] = static_cast<uint32_t>(static_cast<int32_t>(limited / 0.229f));
     }
     return startWrite(ids, count, DxlRegister::GoalVelocity, raw);
+}
+
+bool DynamixelLL::reboot(uint8_t id)
+{
+    return startReboot(id);
 }
 
 bool DynamixelLL::startReboot(uint8_t id)
@@ -353,8 +396,17 @@ void DynamixelLL::release()
     }
 }
 
-bool DynamixelLL::bulkRead(const uint8_t* ids, const uint16_t* addresses,
-                            const uint8_t* dataLengths, uint8_t count)
+bool DynamixelLL::syncRead(uint16_t address, uint8_t size, const uint8_t* ids, uint8_t count)
+{
+    return count >= 2U && startRead(ids, count, address, size);
+}
+
+bool DynamixelLL::syncWrite(uint16_t address, uint8_t size, const uint8_t* ids, const uint32_t* values, uint8_t count)
+{
+    return startWrite(ids, count, address, size, values, true);
+}
+
+bool DynamixelLL::bulkRead(const uint8_t* ids, const uint16_t* addresses, const uint8_t* dataLengths, uint8_t count)
 {
     if (!ready() || !validIds(ids, count) || !addresses || !dataLengths)
     {
@@ -383,8 +435,11 @@ bool DynamixelLL::bulkRead(const uint8_t* ids, const uint16_t* addresses,
     return startPacket(packet, index + 2U, ids, count, dataLengths, alerts);
 }
 
-bool DynamixelLL::bulkWrite(const uint8_t* ids, const uint16_t* addresses,
-                             const uint8_t* dataLengths, const uint32_t* values, uint8_t count)
+bool DynamixelLL::bulkWrite(const uint8_t* ids,
+                            const uint16_t* addresses,
+                            const uint8_t* dataLengths,
+                            const uint32_t* values,
+                            uint8_t count)
 {
     if (!ready() || !validIds(ids, count, MAX_BULK_WRITE_IDS) || !addresses || !dataLengths || !values)
     {
@@ -526,6 +581,77 @@ bool DynamixelLL::pingResult(uint8_t id, DxlPingResult& value) const
     return false;
 }
 
+// Named register-read helpers.
+bool DynamixelLL::getPresentCurrent(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::PresentCurrent);
+}
+
+bool DynamixelLL::getPresentCurrent(uint8_t id)
+{
+    return getPresentCurrent(&id, 1U);
+}
+
+bool DynamixelLL::getCurrentLoad(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::PresentLoad);
+}
+
+bool DynamixelLL::getCurrentLoad(uint8_t id)
+{
+    return getCurrentLoad(&id, 1U);
+}
+
+bool DynamixelLL::getMovingStatus(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::MovingStatus);
+}
+
+bool DynamixelLL::getMovingStatus(uint8_t id)
+{
+    return getMovingStatus(&id, 1U);
+}
+
+bool DynamixelLL::getPresentPosition(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::PresentPosition);
+}
+
+bool DynamixelLL::getPresentPosition(uint8_t id)
+{
+    return getPresentPosition(&id, 1U);
+}
+
+bool DynamixelLL::getPresentVelocityRpm(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::PresentVelocity);
+}
+
+bool DynamixelLL::getPresentVelocityRpm(uint8_t id)
+{
+    return getPresentVelocityRpm(&id, 1U);
+}
+
+bool DynamixelLL::getHardwareErrorStatus(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::HardwareError);
+}
+
+bool DynamixelLL::getHardwareErrorStatus(uint8_t id)
+{
+    return getHardwareErrorStatus(&id, 1U);
+}
+
+bool DynamixelLL::getPresentTemperature(const uint8_t* ids, uint8_t count)
+{
+    return startRead(ids, count, DxlRegister::Temperature);
+}
+
+bool DynamixelLL::getPresentTemperature(uint8_t id)
+{
+    return getPresentTemperature(&id, 1U);
+}
+
 bool DynamixelLL::movingStatusResult(uint8_t id, DxlMovingStatus& status) const
 {
     uint8_t raw = 0U;
@@ -551,15 +677,31 @@ bool DynamixelLL::velocityResult(uint8_t id, float& rpm) const
 
 namespace
 {
+/**
+ * @brief Clamp a signed value symmetrically.
+ * @param value Input value.
+ * @param limit Positive magnitude limit.
+ * @return Clamped value.
+ */
 int32_t limitSigned(int32_t value, int32_t limit)
 {
     return value > limit ? limit : (value < -limit ? -limit : value);
 }
 
-// Convert and validate all group values before admitting a single request.
+/**
+ * @brief Convert and validate all group values before submitting one request.
+ * @tparam T Input element type.
+ * @tparam Convert Conversion function returning true for valid input.
+ * @param bus Request interface.
+ * @param ids Servo ID array.
+ * @param count Number of motors.
+ * @param reg Target register.
+ * @param input One value per motor.
+ * @param convert Conversion to raw register bits.
+ * @return True if all values are valid and submission is accepted.
+ */
 template <typename T, typename Convert>
-bool mappedWrite(DynamixelLL& bus, const uint8_t* ids, uint8_t count, DxlRegister reg,
-                 const T* input, Convert convert)
+bool mappedWrite(DynamixelLL& bus, const uint8_t* ids, uint8_t count, DxlRegister reg, const T* input, Convert convert)
 {
     if (!bus.ready() || !validIds(ids, count) || !input)
     {
@@ -576,16 +718,34 @@ bool mappedWrite(DynamixelLL& bus, const uint8_t* ids, uint8_t count, DxlRegiste
     return bus.startWrite(ids, count, reg, raw);
 }
 
+/**
+ * @brief Encode the three supported Drive Mode flags.
+ * @param autoTorque Enable torque on goal update.
+ * @param timeBased Select time-based profile.
+ * @param reverse Reverse rotation direction.
+ * @return Raw Drive Mode bits.
+ */
 uint32_t driveBits(bool autoTorque, bool timeBased, bool reverse)
 {
     return (autoTorque ? 8U : 0U) | (timeBased ? 4U : 0U) | (reverse ? 1U : 0U);
 }
 
+/**
+ * @brief Get the profile velocity/duration limit for the selected mode.
+ * @param timeBased True for time-based profiles.
+ * @return Maximum raw register value.
+ */
 uint32_t velocityLimit(bool timeBased)
 {
     return timeBased ? 32737U : 32767U;
 }
 
+/**
+ * @brief Get the profile acceleration limit, including the time-based half-duration constraint.
+ * @param timeBased True for time-based profiles.
+ * @param profileVelocity Current Profile Velocity register value.
+ * @return Maximum raw acceleration or acceleration-time value.
+ */
 uint32_t accelerationLimit(bool timeBased, uint32_t profileVelocity)
 {
     uint32_t limit = velocityLimit(timeBased);
@@ -615,6 +775,11 @@ bool DynamixelLL::setBaudRate(uint8_t id, uint8_t baudRate)
 bool DynamixelLL::setReturnDelayTime(uint8_t id, uint8_t delayTime)
 {
     return setReturnDelayTime(&id, 1U, &delayTime);
+}
+
+bool DynamixelLL::ledOff(uint8_t id)
+{
+    return setLED(id, false);
 }
 
 bool DynamixelLL::setLED(uint8_t id, bool enable)
@@ -672,8 +837,10 @@ bool DynamixelLL::setProfileVelocity(uint8_t id, uint32_t velocity, bool timeBas
     return setProfileVelocity(&id, 1U, &velocity, &timeBasedProfile);
 }
 
-bool DynamixelLL::setProfileAcceleration(uint8_t id, uint32_t acceleration,
-                                         bool timeBasedProfile, uint32_t profileVelocity)
+bool DynamixelLL::setProfileAcceleration(uint8_t id,
+                                         uint32_t acceleration,
+                                         bool timeBasedProfile,
+                                         uint32_t profileVelocity)
 {
     return setProfileAcceleration(&id, 1U, &acceleration, &timeBasedProfile, &profileVelocity);
 }
@@ -859,8 +1026,11 @@ bool DynamixelLL::setReturnDelayTime(const uint8_t* ids, uint8_t count, const ui
                        });
 }
 
-bool DynamixelLL::setDriveMode(const uint8_t* ids, uint8_t count, const bool* torqueOnByGoalUpdate,
-                              const bool* timeBasedProfile, const bool* reverseMode)
+bool DynamixelLL::setDriveMode(const uint8_t* ids,
+                               uint8_t count,
+                               const bool* torqueOnByGoalUpdate,
+                               const bool* timeBasedProfile,
+                               const bool* reverseMode)
 {
     if (!validIds(ids, count) || !torqueOnByGoalUpdate || !timeBasedProfile || !reverseMode)
     {
@@ -874,8 +1044,10 @@ bool DynamixelLL::setDriveMode(const uint8_t* ids, uint8_t count, const bool* to
     return startWrite(ids, count, DxlRegister::DriveMode, raw);
 }
 
-bool DynamixelLL::setProfileVelocity(const uint8_t* ids, uint8_t count, const uint32_t* velocities,
-                                    const bool* timeBasedProfile)
+bool DynamixelLL::setProfileVelocity(const uint8_t* ids,
+                                     uint8_t count,
+                                     const uint32_t* velocities,
+                                     const bool* timeBasedProfile)
 {
     if (!validIds(ids, count) || !velocities || !timeBasedProfile)
     {
@@ -890,8 +1062,11 @@ bool DynamixelLL::setProfileVelocity(const uint8_t* ids, uint8_t count, const ui
     return startWrite(ids, count, DxlRegister::ProfileVelocity, raw);
 }
 
-bool DynamixelLL::setProfileAcceleration(const uint8_t* ids, uint8_t count, const uint32_t* accelerations,
-                                        const bool* timeBasedProfile, const uint32_t* profileVelocities)
+bool DynamixelLL::setProfileAcceleration(const uint8_t* ids,
+                                         uint8_t count,
+                                         const uint32_t* accelerations,
+                                         const bool* timeBasedProfile,
+                                         const uint32_t* profileVelocities)
 {
     if (!validIds(ids, count) || !accelerations || !timeBasedProfile || !profileVelocities)
     {
