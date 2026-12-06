@@ -62,10 +62,10 @@ struct DxlMovingStatus
 /** @brief Last decoded status packet for a requested servo, including device errors. */
 struct DxlStatusPacket
 {
-    bool valid;         ///< A structurally valid, CRC-checked status was received.
+    bool valid; ///< A structurally valid, CRC-checked status was received.
     uint8_t id;
     uint8_t error;
-    uint8_t data[4];    ///< Parameter bytes supported by the register API.
+    uint8_t data[4]; ///< Parameter bytes supported by the register API.
     uint8_t dataLength;
 };
 
@@ -595,10 +595,8 @@ class DynamixelLL
      * @param timeBasedProfile True for time-based profile (Drive Mode bit 2).
      * @return True if accepted for completion reporting.
      */
-    bool setProfileVelocity(const uint8_t* ids,
-                            uint8_t count,
-                            const uint32_t* velocities,
-                            const bool* timeBasedProfile);
+    bool
+    setProfileVelocity(const uint8_t* ids, uint8_t count, const uint32_t* velocities, const bool* timeBasedProfile);
 
     /**
      * @brief Set group profile accelerations using each servo's profile type and velocity.
@@ -763,20 +761,20 @@ class DynamixelLL
     static void setActivityCallback(void (*callback)());
 
   private:
-    USART_TypeDef* _uart; ///< Selected USART peripheral.
-    DxlRequestState _state = DxlRequestState::Idle; ///< Logical request state.
-    uint8_t _ids[DXL_DMA_MAX_REPLIES] = {}; ///< Expected responder IDs.
-    uint32_t _values[DXL_DMA_MAX_REPLIES] = {}; ///< Decoded register bits per motor.
-    uint8_t _count = 0; ///< Number of expected status packets.
-    uint8_t _widths[DXL_DMA_MAX_REPLIES] = {}; ///< Expected parameter widths.
-    uint8_t _errors[DXL_DMA_MAX_REPLIES] = {}; ///< Received status error bytes.
+    USART_TypeDef* _uart;                              ///< Selected USART peripheral.
+    DxlRequestState _state = DxlRequestState::Idle;    ///< Logical request state.
+    uint8_t _ids[DXL_DMA_MAX_REPLIES] = {};            ///< Expected responder IDs.
+    uint32_t _values[DXL_DMA_MAX_REPLIES] = {};        ///< Decoded register bits per motor.
+    uint8_t _count = 0;                                ///< Number of expected status packets.
+    uint8_t _widths[DXL_DMA_MAX_REPLIES] = {};         ///< Expected parameter widths.
+    uint8_t _errors[DXL_DMA_MAX_REPLIES] = {};         ///< Received status error bytes.
     uint8_t _receivedWidths[DXL_DMA_MAX_REPLIES] = {}; ///< Actual parameter widths.
-    uint8_t _seen = 0; ///< Bitmask of received structural status packets.
-    uint8_t _valid = 0; ///< Bitmask of successful, width-checked responses.
-    uint8_t _allowAlert = 0; ///< Bitmask of responders allowed to report Alert.
-    bool _quiet = false; ///< Recovery guard after a transport error.
-    uint32_t _failedAt = 0; ///< Tick of the last transport failure.
-    static void (*_activity)(); ///< Optional foreground activity callback.
+    uint8_t _seen = 0;                                 ///< Bitmask of received structural status packets.
+    uint8_t _valid = 0;                                ///< Bitmask of successful, width-checked responses.
+    uint8_t _allowAlert = 0;                           ///< Bitmask of responders allowed to report Alert.
+    bool _quiet = false;                               ///< Recovery guard after a transport error.
+    uint32_t _failedAt = 0;                            ///< Tick of the last transport failure.
+    static void (*_activity)();                        ///< Optional foreground activity callback.
 
     /**
      * @brief Look up the width of a known control-table register.

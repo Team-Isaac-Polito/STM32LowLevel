@@ -23,28 +23,28 @@ struct RawFrame
 /** @brief Per-USART hardware mapping, owned buffers and transaction state. */
 struct Bus
 {
-    USART_TypeDef* uart; ///< USART peripheral.
-    uint32_t txCh; ///< TX DMA1 channel.
-    uint32_t rxCh; ///< RX DMA1 channel.
-    GPIO_TypeDef* dirPort; ///< Half-duplex transceiver direction port.
-    uint32_t dirPin; ///< Half-duplex transceiver direction pin.
+    USART_TypeDef* uart;                       ///< USART peripheral.
+    uint32_t txCh;                             ///< TX DMA1 channel.
+    uint32_t rxCh;                             ///< RX DMA1 channel.
+    GPIO_TypeDef* dirPort;                     ///< Half-duplex transceiver direction port.
+    uint32_t dirPin;                           ///< Half-duplex transceiver direction pin.
     alignas(4) uint8_t tx[DXL_DMA_MAX_PACKET]; ///< Owned TX packet; remains valid until DMA completes.
-    alignas(4) uint8_t rx[RX_CAPACITY]; ///< Circular DMA RX buffer.
-    RawFrame replies[DXL_DMA_MAX_REPLIES]; ///< Validated status frames awaiting foreground consumption.
-    volatile DxlDmaState state; ///< Shared transaction state.
-    volatile bool fault; ///< ISR/foreground transport error latch.
-    volatile bool rxReady; ///< New RX event pending foreground parsing.
-    volatile uint32_t wraps; ///< Number of complete RX buffer revolutions.
-    uint32_t consumed; ///< Total RX bytes consumed by the parser.
-    uint32_t started; ///< Transaction start tick.
-    uint32_t timeout; ///< Total transaction timeout in milliseconds.
-    uint16_t frameLength; ///< Bytes currently assembled in scratch.
-    uint16_t frameTarget; ///< Expected total frame length, once known.
-    uint8_t scratch[DXL_DMA_MAX_FRAME]; ///< Packet under assembly.
-    uint8_t expected; ///< Expected status reply count.
-    uint8_t expectedIds[DXL_DMA_MAX_REPLIES]; ///< Expected responder IDs.
-    uint8_t received; ///< Validated status frames captured.
-    uint8_t read; ///< Status frames consumed by foreground.
+    alignas(4) uint8_t rx[RX_CAPACITY];        ///< Circular DMA RX buffer.
+    RawFrame replies[DXL_DMA_MAX_REPLIES];     ///< Validated status frames awaiting foreground consumption.
+    volatile DxlDmaState state;                ///< Shared transaction state.
+    volatile bool fault;                       ///< ISR/foreground transport error latch.
+    volatile bool rxReady;                     ///< New RX event pending foreground parsing.
+    volatile uint32_t wraps;                   ///< Number of complete RX buffer revolutions.
+    uint32_t consumed;                         ///< Total RX bytes consumed by the parser.
+    uint32_t started;                          ///< Transaction start tick.
+    uint32_t timeout;                          ///< Total transaction timeout in milliseconds.
+    uint16_t frameLength;                      ///< Bytes currently assembled in scratch.
+    uint16_t frameTarget;                      ///< Expected total frame length, once known.
+    uint8_t scratch[DXL_DMA_MAX_FRAME];        ///< Packet under assembly.
+    uint8_t expected;                          ///< Expected status reply count.
+    uint8_t expectedIds[DXL_DMA_MAX_REPLIES];  ///< Expected responder IDs.
+    uint8_t received;                          ///< Validated status frames captured.
+    uint8_t read;                              ///< Status frames consumed by foreground.
 };
 
 // These are the two independent hardware buses, not two implementations.
@@ -537,8 +537,7 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
                     return false;
                 }
                 body[used++] = packet[i];
-                if (used >= 3U && body[used - 3U] == 0xFFU &&
-                    body[used - 2U] == 0xFFU && body[used - 1U] == 0xFDU)
+                if (used >= 3U && body[used - 3U] == 0xFFU && body[used - 2U] == 0xFFU && body[used - 1U] == 0xFDU)
                 {
                     if (i + 1U >= length - 2U || packet[i + 1U] != 0xFDU)
                     {

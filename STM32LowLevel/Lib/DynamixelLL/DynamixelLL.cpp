@@ -74,8 +74,7 @@ void (*DynamixelLL::_activity)() = nullptr;
 
 DynamixelLL::DynamixelLL(USART_TypeDef* uart)
     : _uart(uart)
-{
-}
+{}
 
 void DynamixelLL::setActivityCallback(void (*callback)())
 {
@@ -116,8 +115,7 @@ uint8_t DynamixelLL::width(DxlRegister reg)
 
 bool DynamixelLL::ready() const
 {
-    return _state == DxlRequestState::Idle &&
-           (!_quiet || HAL_GetTick() - _failedAt >= RECOVERY_MS);
+    return _state == DxlRequestState::Idle && (!_quiet || HAL_GetTick() - _failedAt >= RECOVERY_MS);
 }
 
 bool DynamixelLL::startPacket(const uint8_t* packet,
@@ -211,7 +209,8 @@ bool DynamixelLL::startRead(const uint8_t* ids, uint8_t count, uint16_t address,
     uint8_t widths[DXL_DMA_MAX_REPLIES];
     std::memset(widths, size, count);
     const uint8_t alerts = address == static_cast<uint16_t>(DxlRegister::HardwareError) && size == 1U
-                              ? static_cast<uint8_t>((1U << count) - 1U) : 0U;
+                               ? static_cast<uint8_t>((1U << count) - 1U)
+                               : 0U;
     return startPacket(packet, count == 1U ? 14U : 14U + count, ids, count, widths, alerts);
 }
 
@@ -220,12 +219,8 @@ bool DynamixelLL::startWrite(const uint8_t* ids, uint8_t count, DxlRegister reg,
     return startWrite(ids, count, static_cast<uint16_t>(reg), width(reg), values, broadcast);
 }
 
-bool DynamixelLL::startWrite(const uint8_t* ids,
-                             uint8_t count,
-                             uint16_t address,
-                             uint8_t size,
-                             const uint32_t* values,
-                             bool broadcast)
+bool DynamixelLL::startWrite(
+    const uint8_t* ids, uint8_t count, uint16_t address, uint8_t size, const uint32_t* values, bool broadcast)
 {
     if (!ready() || !validIds(ids, count) || !values || size == 0U || size > 4U)
     {
@@ -316,8 +311,7 @@ void DynamixelLL::collect()
                 break;
             }
             payload[used++] = frame[i];
-            if (used >= 3U && payload[used - 3U] == 0xFFU &&
-                payload[used - 2U] == 0xFFU && payload[used - 1U] == 0xFDU)
+            if (used >= 3U && payload[used - 3U] == 0xFFU && payload[used - 2U] == 0xFFU && payload[used - 1U] == 0xFDU)
             {
                 if (i + 1U >= length - 2U || frame[i + 1U] != 0xFDU)
                 {
@@ -435,11 +429,8 @@ bool DynamixelLL::bulkRead(const uint8_t* ids, const uint16_t* addresses, const 
     return startPacket(packet, index + 2U, ids, count, dataLengths, alerts);
 }
 
-bool DynamixelLL::bulkWrite(const uint8_t* ids,
-                            const uint16_t* addresses,
-                            const uint8_t* dataLengths,
-                            const uint32_t* values,
-                            uint8_t count)
+bool DynamixelLL::bulkWrite(
+    const uint8_t* ids, const uint16_t* addresses, const uint8_t* dataLengths, const uint32_t* values, uint8_t count)
 {
     if (!ready() || !validIds(ids, count, MAX_BULK_WRITE_IDS) || !addresses || !dataLengths || !values)
     {
@@ -659,8 +650,8 @@ bool DynamixelLL::movingStatusResult(uint8_t id, DxlMovingStatus& status) const
     {
         return false;
     }
-    status = {raw, static_cast<DxlVelocityProfile>((raw >> 4U) & 3U),
-              (raw & 8U) != 0U, (raw & 2U) != 0U, (raw & 1U) != 0U};
+    status = {
+        raw, static_cast<DxlVelocityProfile>((raw >> 4U) & 3U), (raw & 8U) != 0U, (raw & 2U) != 0U, (raw & 1U) != 0U};
     return true;
 }
 
@@ -911,8 +902,7 @@ bool DynamixelLL::setHomingOffsetA(const uint8_t* ids, uint8_t count, const floa
             return false;
         }
         const float counts = degrees[i] / 0.088f;
-        raw[i] = counts > 1044479.0f ? 1044479 :
-                 (counts < -1044479.0f ? -1044479 : static_cast<int32_t>(counts));
+        raw[i] = counts > 1044479.0f ? 1044479 : (counts < -1044479.0f ? -1044479 : static_cast<int32_t>(counts));
     }
     return setHomingOffset(ids, count, raw);
 }
@@ -938,50 +928,42 @@ bool DynamixelLL::setGoalPositionAPcm(const uint8_t* ids, uint8_t count, const f
 
 bool DynamixelLL::setOperatingMode(const uint8_t* ids, uint8_t count, const uint8_t* modes)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::OperatingMode, modes,
-                       [](uint8_t v, uint32_t& raw)
-                       {
-                           if (!(v == 0U || v == 1U || v == 3U || v == 4U || v == 5U || v == 16U))
-                           {
-                               return false;
-                           }
-                           raw = v;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::OperatingMode, modes, [](uint8_t v, uint32_t& raw) {
+        if (!(v == 0U || v == 1U || v == 3U || v == 4U || v == 5U || v == 16U))
+        {
+            return false;
+        }
+        raw = v;
+        return true;
+    });
 }
 
 bool DynamixelLL::setTorqueEnable(const uint8_t* ids, uint8_t count, const bool* enabled)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::TorqueEnable, enabled,
-                       [](bool v, uint32_t& raw)
-                       {
-                           raw = v ? 1U : 0U;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::TorqueEnable, enabled, [](bool v, uint32_t& raw) {
+        raw = v ? 1U : 0U;
+        return true;
+    });
 }
 
 bool DynamixelLL::setLED(const uint8_t* ids, uint8_t count, const bool* enabled)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::LED, enabled,
-                       [](bool v, uint32_t& raw)
-                       {
-                           raw = v ? 1U : 0U;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::LED, enabled, [](bool v, uint32_t& raw) {
+        raw = v ? 1U : 0U;
+        return true;
+    });
 }
 
 bool DynamixelLL::setStatusReturnLevel(const uint8_t* ids, uint8_t count, const uint8_t* levels)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::StatusReturnLevel, levels,
-                       [](uint8_t v, uint32_t& raw)
-                       {
-                           if (!(v <= 2U))
-                           {
-                               return false;
-                           }
-                           raw = v;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::StatusReturnLevel, levels, [](uint8_t v, uint32_t& raw) {
+        if (!(v <= 2U))
+        {
+            return false;
+        }
+        raw = v;
+        return true;
+    });
 }
 
 bool DynamixelLL::setID(const uint8_t* ids, uint8_t count, const uint8_t* newIDs)
@@ -990,40 +972,34 @@ bool DynamixelLL::setID(const uint8_t* ids, uint8_t count, const uint8_t* newIDs
     {
         return false;
     }
-    return mappedWrite(*this, ids, count, DxlRegister::ID, newIDs,
-                       [](uint8_t v, uint32_t& raw)
-                       {
-                           if (!(v < 253U))
-                           {
-                               return false;
-                           }
-                           raw = v;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::ID, newIDs, [](uint8_t v, uint32_t& raw) {
+        if (!(v < 253U))
+        {
+            return false;
+        }
+        raw = v;
+        return true;
+    });
 }
 
 bool DynamixelLL::setBaudRate(const uint8_t* ids, uint8_t count, const uint8_t* baudRates)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::BaudRate, baudRates,
-                       [](uint8_t v, uint32_t& raw)
-                       {
-                           if (!(v <= 7U))
-                           {
-                               return false;
-                           }
-                           raw = v;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::BaudRate, baudRates, [](uint8_t v, uint32_t& raw) {
+        if (!(v <= 7U))
+        {
+            return false;
+        }
+        raw = v;
+        return true;
+    });
 }
 
 bool DynamixelLL::setReturnDelayTime(const uint8_t* ids, uint8_t count, const uint8_t* delays)
 {
-    return mappedWrite(*this, ids, count, DxlRegister::ReturnDelayTime, delays,
-                       [](uint8_t v, uint32_t& raw)
-                       {
-                           raw = v > 254U ? 254U : v;
-                           return true;
-                       });
+    return mappedWrite(*this, ids, count, DxlRegister::ReturnDelayTime, delays, [](uint8_t v, uint32_t& raw) {
+        raw = v > 254U ? 254U : v;
+        return true;
+    });
 }
 
 bool DynamixelLL::setDriveMode(const uint8_t* ids,
