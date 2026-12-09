@@ -40,6 +40,7 @@
 #include "Debug.h"
 #include "CanWrapper.h"
 #include "DynamixelLL.h"
+#include "DynamixelPerf.h"
 #include "AbsoluteEncoder.h"
 #include "IMU.h"
 #include "Battery.h"
@@ -461,6 +462,9 @@ extern "C" int main(void)
     LOG_INFO("[main] FDCAN error interrupts enabled\n");
 
     LOG_INFO("[main] Init complete, entering main loop\n");
+#ifdef DEBUG
+    DxlPerf::start();
+#endif // DEBUG
 
     /* USER CODE END 2 */
 
@@ -484,7 +488,13 @@ extern "C" int main(void)
         if (now - timeTel >= DT_TEL)
         {
             timeTel = now;
+#ifdef DEBUG
+            DxlPerf::beginTelemetry();
+#endif // DEBUG
             sendFeedback();
+#ifdef DEBUG
+            DxlPerf::endTelemetry();
+#endif // DEBUG
         }
 
         // Receive CAN setpoint
@@ -494,7 +504,40 @@ extern "C" int main(void)
         {
             timeData = now;
             canActive = true;
+#ifdef DEBUG
+            DxlPerf::Motion kind = DxlPerf::Motion::Count;
+            switch (msgId)
+            {
+                case MOTOR_SETPOINT:
+                    kind = DxlPerf::Motion::Traction;
+                    break;
+#ifdef MODC_ARM
+                case ARM_VELOCITY_SETPOINT:
+                    kind = DxlPerf::Motion::Arm;
+                    break;
+#endif // MODC_ARM
+#ifdef MODC_JOINT
+                case JOINT_PITCH_1A1B_SETPOINT:
+                    kind = DxlPerf::Motion::JointPitch;
+                    break;
+                case JOINT_ROLL_2_SETPOINT:
+                    kind = DxlPerf::Motion::JointRoll;
+                    break;
+#endif // MODC_JOINT
+#ifdef MODC_CABLE_ROL
+                case CABLE_ROL_SETPOINT:
+                    kind = DxlPerf::Motion::Cable;
+                    break;
+#endif // MODC_CABLE_ROL
+                default:
+                    break;
+            }
+            DxlPerf::beginMotion(kind);
+#endif // DEBUG
             handleSetpoint(msgId, msgData);
+#ifdef DEBUG
+            DxlPerf::endMotion();
+#endif // DEBUG
             // LED_CAN activity blink — debounced so individual frames stay visible
             if (now - ledCanLastToggle >= 100U)
             {
@@ -521,6 +564,10 @@ extern "C" int main(void)
         // Cable roll active compliance control
         tickCableRolCompliance(now);
 #endif // MODC_CABLE_ROL
+
+#ifdef DEBUG
+        DxlPerf::report();
+#endif // DEBUG
 
         /* USER CODE END WHILE */
 

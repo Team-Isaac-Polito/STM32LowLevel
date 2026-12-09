@@ -5,6 +5,7 @@
 
 #include "DynamixelLL.h"
 #include "Debug.h"
+#include "DynamixelPerf.h"
 
 #include <cstring>
 #include <cstdio>
@@ -421,6 +422,7 @@ uint16_t DynamixelLL::calculateCRC(const uint8_t* data, uint16_t length)
 bool DynamixelLL::sendPacket(const uint8_t* packet, uint16_t length)
 {
 #ifdef DEBUG
+    if (!DxlPerf::enabled())
     {
         char hexBuf[DXL_MAX_PACKET_SIZE * 3 + 8];
         int pos = snprintf(hexBuf, sizeof(hexBuf), "DXL TX(%u):", (unsigned)length);
@@ -450,6 +452,10 @@ bool DynamixelLL::sendPacket(const uint8_t* packet, uint16_t length)
     // STEP 1: Switch the SN74LVC1T45 to Transmit mode (A -> B)
     LL_GPIO_SetOutputPin(GPIOA, LL_GPIO_PIN_1); // DXL1_DE = HIGH (TX mode)
 
+#ifdef DEBUG
+    DxlPerf::txStart();
+#endif // DEBUG
+
     // Transmit all bytes (blocking)
     for (uint16_t i = 0; i < length; ++i)
     {
@@ -475,6 +481,10 @@ bool DynamixelLL::sendPacket(const uint8_t* packet, uint16_t length)
             return false;
         }
     }
+
+#ifdef DEBUG
+    DxlPerf::txComplete();
+#endif // DEBUG
 
     // STEP 2: Switch the SN74LVC1T45 back to Receive mode (B -> A)
     LL_GPIO_ResetOutputPin(GPIOA, LL_GPIO_PIN_1); // DXL1_DE = LOW (RX mode)
@@ -607,6 +617,7 @@ DxlStatusPacket DynamixelLL::receivePacket()
     }
 
 #ifdef DEBUG
+    if (!DxlPerf::enabled())
     {
         char hexBuf[DXL_MAX_PACKET_SIZE * 3 + 8];
         int pos = snprintf(hexBuf, sizeof(hexBuf), "DXL RX(%u):", totalPacketLength);
@@ -663,6 +674,10 @@ uint8_t DynamixelLL::writeRegister(uint16_t address, uint32_t value, uint8_t siz
         return syncWrite(address, size, _motorIDs, buf, _numMotors) ? 0u : 1u;
     }
 
+#ifdef DEBUG
+    DxlPerf::CallScope timing(false);
+#endif // DEBUG
+
     // Packet: Header(4) + ID(1) + Length(2) + Inst(1) + Addr(2) + Data(size) + CRC(2)
     uint16_t length = 5u + size; // Inst + Addr + Data + CRC
     uint8_t pktLen = 12u + size; // total bytes
@@ -707,6 +722,9 @@ uint8_t DynamixelLL::writeRegister(uint16_t address, uint32_t value, uint8_t siz
 
 bool DynamixelLL::syncWrite(uint16_t address, uint8_t dataLength, const uint8_t* ids, uint32_t* values, uint8_t count)
 {
+#ifdef DEBUG
+    DxlPerf::CallScope timing(false);
+#endif // DEBUG
     const uint16_t fixedParam = 4u;               // addr(2) + datalen(2)
     const uint16_t deviceBlock = 1u + dataLength; // id + data
     const uint16_t paramLen = fixedParam + deviceBlock * count;
@@ -898,3 +916,208 @@ uint8_t DynamixelLL::checkArraySize(uint8_t arraySize) const
     }
     return 0u;
 }
+
+
+#ifdef DEBUG
+namespace DxlPerf
+{
+namespace
+{
+constexpr uint32_t REPORT_MS = 5000U;
+constexpr uint8_t MOTION_COUNT = static_cast<uint8_t>(Motion::Count);
+
+/** @brief Cycle samples for one reporting interval. */
+struct TimingStats
+{
+    uint64_t sum = 0U;
+    uint32_t count = 0U;
+    uint32_t maximum = 0U;
+
+    /** @brief Accumulate a sample in core cycles. */
+    void add(uint32_t cycles)
+    {
+        sum += cycles;
+        ++count;
+        if (cycles > maximum)
+        {
+            maximum = cycles;
+        }
+    }
+
+    /** @return Mean duration in microseconds, or zero without samples. */
+    uint32_t meanUs() const
+    {
+        const uint32_t cyclesPerUs = SystemCoreClock / 1000000U;
+        return count != 0U && cyclesPerUs != 0U ? static_cast<uint32_t>(sum / count / cyclesPerUs) : 0U;
+    }
+
+    /** @return Maximum duration in microseconds. */
+    uint32_t maxUs() const
+    {
+        const uint32_t cyclesPerUs = SystemCoreClock / 1000000U;
+        return cyclesPerUs != 0U ? maximum / cyclesPerUs : 0U;
+    }
+};
+
+bool timingEnabled = false;
+uint32_t lastReport = 0U;
+bool telemetryActive = false;
+bool telemetryValid = false;
+uint64_t telemetryCycles = 0U;
+uint32_t telemetryReads = 0U;
+TimingStats fullTelemetry;
+TimingStats partialTelemetry;
+TimingStats pollingCalls;
+TimingStats motionStart[MOTION_COUNT];
+TimingStats motionTc[MOTION_COUNT];
+Motion motion = Motion::Count;
+uint32_t commandCycle = 0U;
+bool txStarted = false;
+bool txFinished = false;
+uint32_t motionNoTc = 0U;
+} // namespace
+
+void start()
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    if ((DWT->CTRL & DWT_CTRL_NOCYCCNT_Msk) == 0U)
+    {
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+        timingEnabled = (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U;
+    }
+    lastReport = HAL_GetTick();
+    LOG_DEBUG("[DXL perf] DWT=%u core_hz=%lu polling baseline\n",
+              static_cast<unsigned>(timingEnabled), static_cast<unsigned long>(SystemCoreClock));
+}
+
+bool enabled()
+{
+    return timingEnabled;
+}
+
+void beginTelemetry()
+{
+    telemetryActive = timingEnabled;
+    telemetryValid = true;
+    telemetryCycles = 0U;
+    telemetryReads = 0U;
+}
+
+void endTelemetry()
+{
+    if (telemetryActive && telemetryReads != 0U && telemetryCycles <= UINT32_MAX)
+    {
+        TimingStats& stats = telemetryValid ? fullTelemetry : partialTelemetry;
+        stats.add(static_cast<uint32_t>(telemetryCycles));
+    }
+    telemetryActive = false;
+}
+
+CallScope::CallScope(bool read)
+    : _enabled(timingEnabled), _read(read), _started(DWT->CYCCNT)
+{
+}
+
+CallScope::~CallScope()
+{
+    if (!_enabled)
+    {
+        return;
+    }
+    const uint32_t elapsed = DWT->CYCCNT - _started;
+    pollingCalls.add(elapsed);
+    if (_read && telemetryActive)
+    {
+        telemetryCycles += elapsed;
+        ++telemetryReads;
+        telemetryValid = telemetryValid && _valid;
+    }
+}
+
+void CallScope::complete(bool valid)
+{
+    _valid = valid;
+}
+
+void beginMotion(Motion kind)
+{
+    motion = timingEnabled ? kind : Motion::Count;
+    commandCycle = DWT->CYCCNT;
+    txStarted = false;
+    txFinished = false;
+}
+
+void txStart()
+{
+    if (motion != Motion::Count && !txStarted)
+    {
+        motionStart[static_cast<uint8_t>(motion)].add(DWT->CYCCNT - commandCycle);
+        txStarted = true;
+    }
+}
+
+void txComplete()
+{
+    if (motion != Motion::Count && txStarted && !txFinished)
+    {
+        motionTc[static_cast<uint8_t>(motion)].add(DWT->CYCCNT - commandCycle);
+        txFinished = true;
+    }
+}
+
+void endMotion()
+{
+    if (motion != Motion::Count && !txFinished)
+    {
+        ++motionNoTc;
+    }
+    motion = Motion::Count;
+}
+
+void report()
+{
+    const uint32_t now = HAL_GetTick();
+    if (!timingEnabled || now - lastReport < REPORT_MS)
+    {
+        return;
+    }
+    lastReport = now;
+    LOG_DEBUG("[DXL perf] telemetry full n=%lu cpu_us avg=%lu max=%lu\n",
+              static_cast<unsigned long>(fullTelemetry.count),
+              static_cast<unsigned long>(fullTelemetry.meanUs()),
+              static_cast<unsigned long>(fullTelemetry.maxUs()));
+    LOG_DEBUG("[DXL perf] telemetry partial n=%lu cpu_us avg=%lu max=%lu canceled=0\n",
+              static_cast<unsigned long>(partialTelemetry.count),
+              static_cast<unsigned long>(partialTelemetry.meanUs()),
+              static_cast<unsigned long>(partialTelemetry.maxUs()));
+    LOG_DEBUG("[DXL perf] telemetry fg_us avg=%lu irq_us avg=0\n",
+              static_cast<unsigned long>(fullTelemetry.meanUs()));
+    LOG_DEBUG("[DXL perf] polling_call n=%lu elapsed_us avg=%lu max=%lu\n",
+              static_cast<unsigned long>(pollingCalls.count),
+              static_cast<unsigned long>(pollingCalls.meanUs()),
+              static_cast<unsigned long>(pollingCalls.maxUs()));
+    const char* const names[] = {"traction", "arm", "joint_pitch", "joint_roll", "cable"};
+    for (uint8_t i = 0U; i < MOTION_COUNT; ++i)
+    {
+        if (motionStart[i].count != 0U || motionTc[i].count != 0U)
+        {
+            LOG_DEBUG("[DXL perf] %s start n=%lu avg=%lu max=%lu us; TC n=%lu avg=%lu max=%lu us\n",
+                      names[i],
+                      static_cast<unsigned long>(motionStart[i].count),
+                      static_cast<unsigned long>(motionStart[i].meanUs()),
+                      static_cast<unsigned long>(motionStart[i].maxUs()),
+                      static_cast<unsigned long>(motionTc[i].count),
+                      static_cast<unsigned long>(motionTc[i].meanUs()),
+                      static_cast<unsigned long>(motionTc[i].maxUs()));
+        }
+        motionStart[i] = {};
+        motionTc[i] = {};
+    }
+    LOG_DEBUG("[DXL perf] superseded=0 no_tc_or_expired=%lu\n", static_cast<unsigned long>(motionNoTc));
+    fullTelemetry = {};
+    partialTelemetry = {};
+    pollingCalls = {};
+    motionNoTc = 0U;
+}
+} // namespace DxlPerf
+#endif // DEBUG

@@ -2,10 +2,14 @@
 
 // Resolve class context for clangd
 #include "DynamixelLL.h"
+#include "DynamixelPerf.h"
 
 template <typename T>
 uint8_t DynamixelLL::readRegister(uint16_t address, T& value, uint8_t size)
 {
+#ifdef DEBUG
+    DxlPerf::CallScope timing(true);
+#endif // DEBUG
     // Build a 14-byte READ instruction packet:
     // [Header (4) | Servo ID (1) | Length (2) | Instruction (1) | Parameters (4) | CRC (2)]
     uint8_t packet[14];
@@ -63,12 +67,20 @@ uint8_t DynamixelLL::readRegister(uint16_t address, T& value, uint8_t size)
         value |= (T)(response.data[i]) << (8 * i);
     }
 
+#ifdef DEBUG
+    timing.complete(response.id == _servoID && response.dataLength == size &&
+                    (response.error == 0U || (address == 70U && response.error == 0x80U)));
+#endif // DEBUG
     return response.error;
 }
 
 template <typename T>
 uint8_t DynamixelLL::syncRead(uint16_t address, uint8_t dataLength, const uint8_t* ids, T* values, uint8_t count)
 {
+#ifdef DEBUG
+    DxlPerf::CallScope timing(true);
+    uint32_t validIds = 0U;
+#endif // DEBUG
     // Send Sync Read Instruction Packet.
     if (!sendSyncReadPacket(address, dataLength, ids, count))
     {
@@ -99,6 +111,19 @@ uint8_t DynamixelLL::syncRead(uint16_t address, uint8_t dataLength, const uint8_
             retError = response.error;
             continue;
         }
+#ifdef DEBUG
+        if (response.dataLength == dataLength)
+        {
+            for (uint8_t i = 0U; i < count && i < 32U; ++i)
+            {
+                if (ids[i] == response.id)
+                {
+                    validIds |= uint32_t{1} << i;
+                    break;
+                }
+            }
+        }
+#endif // DEBUG
         // Find the index in the provided ids array that matches the response id.
         for (uint8_t i = 0; i < count; i++)
         {
@@ -112,6 +137,10 @@ uint8_t DynamixelLL::syncRead(uint16_t address, uint8_t dataLength, const uint8_
             }
         }
     }
+#ifdef DEBUG
+    timing.complete(count > 0U && count <= 32U &&
+                    validIds == (count == 32U ? UINT32_MAX : ((uint32_t{1} << count) - 1U)));
+#endif // DEBUG
     return retError;
 }
 
