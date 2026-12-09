@@ -45,6 +45,13 @@ struct Bus
     uint8_t expectedIds[DXL_DMA_MAX_REPLIES];  ///< Expected responder IDs.
     uint8_t received;                          ///< Validated status frames captured.
     uint8_t read;                              ///< Status frames consumed by foreground.
+#ifdef DEBUG
+    volatile uint32_t irqCycles;              ///< Cumulative cycles in this bus's IRQ handlers.
+    uint32_t sequence;                        ///< Hardware transaction sequence.
+    uint32_t txStartCycle;                    ///< TX DMA request enable timestamp.
+    volatile uint32_t txCompleteCycle;         ///< USART TC observation timestamp.
+    volatile bool txComplete;                  ///< Valid TC timestamp for the current sequence.
+#endif // DEBUG
 };
 
 // These are the two independent hardware buses, not two implementations.
@@ -461,6 +468,10 @@ void uartIrq(USART_TypeDef* uart)
         LL_USART_ClearFlag_TC(uart);
         if (b->state == DxlDmaSending)
         {
+#ifdef DEBUG
+            b->txCompleteCycle = DWT->CYCCNT;
+            b->txComplete = true;
+#endif // DEBUG
             stopTx(*b);
             if (b->expected != 0)
             {
@@ -625,6 +636,11 @@ dxlDmaStart(USART_TypeDef* uart, const uint8_t* packet, uint16_t length, uint8_t
     LL_DMA_EnableIT_TC(DMA1, b->txCh);
     LL_DMA_EnableIT_TE(DMA1, b->txCh);
     LL_DMA_EnableChannel(DMA1, b->txCh);
+#ifdef DEBUG
+    ++b->sequence;
+    b->txComplete = false;
+    b->txStartCycle = DWT->CYCCNT;
+#endif // DEBUG
     LL_USART_EnableDMAReq_TX(uart);
     return true;
 }
@@ -736,27 +752,84 @@ extern "C" void dxlDmaCancel(USART_TypeDef* uart)
     __set_PRIMASK(primask);
 }
 
+#ifdef DEBUG
+extern "C" DxlDmaTiming dxlDmaTiming(USART_TypeDef* uart)
+{
+    const Bus* b = findBus(uart);
+    DxlDmaTiming timing = {};
+    if (b)
+    {
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        timing.cycle = DWT->CYCCNT;
+        timing.irqCycles = b->irqCycles;
+        timing.sequence = b->sequence;
+        timing.txStartCycle = b->txStartCycle;
+        timing.txCompleteCycle = b->txCompleteCycle;
+        timing.txComplete = b->txComplete;
+        __set_PRIMASK(primask);
+    }
+    return timing;
+}
+#endif // DEBUG
+
 extern "C" void dxlDmaTxIrq2(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     txIrq(USART2);
+#ifdef DEBUG
+    buses[0].irqCycles = buses[0].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }
 extern "C" void dxlDmaTxIrq3(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     txIrq(USART3);
+#ifdef DEBUG
+    buses[1].irqCycles = buses[1].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }
 extern "C" void dxlDmaRxIrq2(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     rxIrq(USART2);
+#ifdef DEBUG
+    buses[0].irqCycles = buses[0].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }
 extern "C" void dxlDmaRxIrq3(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     rxIrq(USART3);
+#ifdef DEBUG
+    buses[1].irqCycles = buses[1].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }
 extern "C" void dxlDmaUsartIrq2(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     uartIrq(USART2);
+#ifdef DEBUG
+    buses[0].irqCycles = buses[0].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }
 extern "C" void dxlDmaUsartIrq3(void)
 {
+#ifdef DEBUG
+    const uint32_t started = DWT->CYCCNT;
+#endif // DEBUG
     uartIrq(USART3);
+#ifdef DEBUG
+    buses[1].irqCycles = buses[1].irqCycles + (DWT->CYCCNT - started);
+#endif // DEBUG
 }

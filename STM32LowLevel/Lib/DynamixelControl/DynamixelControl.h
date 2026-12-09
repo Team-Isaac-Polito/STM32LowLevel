@@ -63,6 +63,15 @@ class DynamixelControl
      */
     void stop();
 
+#ifdef DEBUG
+    /**
+     * @brief Print aggregated DMA performance counters through LOG_DEBUG.
+     * @param now Current HAL tick in milliseconds.
+     * @note Call outside tick() so USB logging is not part of the measured service time.
+     */
+    void reportDmaPerformance(uint32_t now);
+#endif // DEBUG
+
   private:
 #ifdef MODC_ARM
     /** @brief Physical gripper operating state. */
@@ -510,6 +519,97 @@ class DynamixelControl
      * @return True if a bus request was accepted.
      */
     bool tryBackground(uint32_t now);
+
+#ifdef DEBUG
+    /** @brief Timing statistics for one reporting interval (cycles, not milliseconds). */
+    struct TimingStats
+    {
+        uint64_t sum = 0U; ///< Sum of sample durations.
+        uint32_t count = 0U; ///< Number of samples.
+        uint32_t maximum = 0U; ///< Longest sample.
+
+        /**
+         * @brief Accumulate a completed sample.
+         * @param cycles Measured duration in core cycles.
+         */
+        void add(uint32_t cycles);
+
+        /**
+         * @brief Calculate the average sample duration in microseconds.
+         * @return Average, or zero when no samples exist.
+         */
+        uint32_t meanUs() const;
+
+        /**
+         * @brief Convert the longest sample to microseconds.
+         * @return Maximum duration in microseconds.
+         */
+        uint32_t maxUs() const;
+    };
+
+    /** @brief Timestamp associated with the latest accepted CAN motion setpoint. */
+    struct MotionTiming
+    {
+        uint32_t cycle = 0U; ///< Cycle at command() entry.
+        uint32_t tick = 0U;  ///< HAL tick, used to reject ambiguous DWT wrap intervals.
+    };
+
+    /**
+     * @brief Account for one foreground read submission or poll.
+     * @param before Snapshot before the operation.
+     * @param after Snapshot after the operation.
+     * @param telemetry True when processing a telemetry request.
+     * @note Subtracts this bus's nested IRQ cycles from foreground elapsed cycles.
+     *       Unrelated preempting interrupts and probe overhead can still affect estimates.
+     */
+    void recordDmaService(const DxlDmaTiming& before, const DxlDmaTiming& after, bool telemetry);
+
+    /**
+     * @brief Finalize telemetry timing and separate full, partial and canceled cycles.
+     * @param complete True for a naturally ended cycle, false for cancellation.
+     */
+    void finishTelemetryTiming(bool complete);
+
+    /**
+     * @brief Record actual DMA-start and USART-TC latency for an accepted motion request.
+     * @param timing Snapshot after request completion.
+     */
+    void finishMotionTiming(const DxlDmaTiming& timing);
+
+    /**
+     * @brief Run the existing arbiter for one step.
+     * @param now Current HAL tick in milliseconds.
+     * @note Used by the debug timing wrapper; no additional waiting.
+     */
+    void tickMeasured(uint32_t now);
+
+    static constexpr uint32_t DMA_REPORT_MS = 5000U; ///< USB debug reporting interval.
+    static constexpr uint32_t DMA_TIMING_LIMIT_MS = 10000U; ///< Below CYCCNT wrap at 170 MHz.
+    USART_TypeDef* _timingUart; ///< USART selected by the controller.
+    bool _timingEnabled = false; ///< DWT counter successfully enabled.
+    uint32_t _lastDmaReport = 0U; ///< Tick of last report.
+    TimingStats _dmaService; ///< Elapsed read-submission and active-poll samples.
+    TimingStats _motorTick; ///< Elapsed non-maintenance-completion motor-service steps.
+    TimingStats _telemetryCpu; ///< Estimated communication CPU cycles per full telemetry cycle.
+    TimingStats _telemetryFg; ///< Foreground read/poll cycles with this bus's IRQ time subtracted.
+    TimingStats _telemetryIrq; ///< IRQ handler cycles attributed to full telemetry cycles.
+    TimingStats _telemetryPartial; ///< Estimated communication CPU cycles for ended but partial cycles.
+    uint32_t _telemetryCanceled = 0U; ///< Aborted telemetry cycles, excluded from timing averages.
+    bool _telemetryTimingActive = false; ///< A telemetry cycle is being measured.
+    bool _telemetryTimingValid = false; ///< No expected telemetry read was skipped or failed.
+    uint64_t _telemetryFgCycles = 0U; ///< Accumulated foreground communication cost for the current cycle.
+    uint64_t _telemetryIrqCycles = 0U; ///< Accumulated IRQ cost for the current cycle.
+    uint32_t _telemetryIrqStart = 0U; ///< IRQ cycle total before starting the current telemetry request.
+    bool _telemetryRequestActive = false; ///< A telemetry request is awaiting completion.
+    MotionTiming _motionTiming[static_cast<uint8_t>(Motion::Count)] = {}; ///< Latest command timestamps by motion mailbox.
+    MotionTiming _activeMotionTiming; ///< Timestamp of the setpoint owned by the active motion request.
+    uint32_t _motionSequenceBefore = 0U; ///< Hardware transaction sequence before motion submission.
+    Motion _timedMotion = Motion::Count; ///< Active measured motion group, or Count if none.
+    TimingStats _motionStart[static_cast<uint8_t>(Motion::Count)] = {}; ///< Command-entry to TX DMA enable samples by group.
+    TimingStats _motionTx[static_cast<uint8_t>(Motion::Count)] = {}; ///< Command-entry to USART TC observation samples by group.
+    uint32_t _motionNoTx = 0U; ///< Completed motion requests without a valid measured TC.
+    uint32_t _motionSuperseded = 0U; ///< Pending motion values replaced by newer CAN commands.
+#endif // DEBUG
 
     // Bus ownership and traction
     CanWrapper& _can;                    ///< CAN interface supplied by the application.

@@ -69,6 +69,27 @@ extern "C"
      */
     void dxlDmaCancel(USART_TypeDef* uart);
 
+#ifdef DEBUG
+    /** @brief Coherent debug-only timing snapshot for one USART. */
+    typedef struct
+    {
+        uint32_t cycle;           ///< DWT cycle count at snapshot.
+        uint32_t irqCycles;       ///< Cumulative Dynamixel IRQ handler cycles (wraps naturally).
+        uint32_t sequence;        ///< Incremented on each accepted hardware transaction.
+        uint32_t txStartCycle;    ///< Cycle immediately before enabling the USART TX DMA request.
+        uint32_t txCompleteCycle; ///< Cycle when the USART TC interrupt is observed.
+        bool txComplete;          ///< A wire-level completion was observed for this sequence.
+    } DxlDmaTiming;
+
+    /**
+     * @brief Read the timing counters atomically with respect to the DMA/USART IRQs.
+     * @param uart USART2 or USART3.
+     * @return Snapshot of the selected bus; zero-initialized for an unsupported USART.
+     * @note Debug only. The caller must enable DWT CYCCNT before taking measurements.
+     */
+    DxlDmaTiming dxlDmaTiming(USART_TypeDef* uart);
+#endif // DEBUG
+
     /** @brief Handle DMA1 CH1 TX completion/error for USART2. */
     void dxlDmaTxIrq2(void);
 

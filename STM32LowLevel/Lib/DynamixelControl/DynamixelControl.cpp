@@ -43,7 +43,11 @@ const uint8_t DynamixelControl::_cableId[1] = {SERVO_CABLE_ROL_ID};
 #endif // MODC_CABLE_ROL
 
 DynamixelControl::DynamixelControl(CanWrapper& can, USART_TypeDef* uart)
+#ifdef DEBUG
+    : _timingUart(uart), _can(can), _dxl(uart)
+#else
     : _can(can), _dxl(uart)
+#endif // DEBUG
 {}
 
 bool DynamixelControl::ready() const
@@ -209,7 +213,23 @@ bool DynamixelControl::claimRequest(Owner who, bool accepted)
 
 bool DynamixelControl::submitRead(Owner who, MotorGroup group, DxlRegister reg)
 {
+#ifdef DEBUG
+    const DxlDmaTiming before = dxlDmaTiming(_timingUart);
+    const bool accepted = claimRequest(who, _dxl.startRead(group.ids, group.count, reg));
+    if (_timingEnabled)
+    {
+        const bool telemetry = who == Owner::Feedback && _telemetryTimingActive;
+        recordDmaService(before, dxlDmaTiming(_timingUart), telemetry);
+        if (telemetry && accepted)
+        {
+            _telemetryIrqStart = before.irqCycles;
+            _telemetryRequestActive = true;
+        }
+    }
+    return accepted;
+#else
     return claimRequest(who, _dxl.startRead(group.ids, group.count, reg));
+#endif // DEBUG
 }
 
 bool DynamixelControl::submitWrite(Owner who, MotorGroup group, DxlRegister reg, const uint32_t* values, bool broadcast)
@@ -254,6 +274,9 @@ bool DynamixelControl::hasPendingStops() const
 
 void DynamixelControl::stop()
 {
+#ifdef DEBUG
+    finishTelemetryTiming(false);
+#endif // DEBUG
     _stopTraction = true;
     _tractionGoalPending = false;
     _speedsDxl[0] = _speedsDxl[1] = 0.0f;
@@ -335,6 +358,9 @@ bool DynamixelControl::tryMotion()
     }
     // Rotate among mailboxes, retaining only the latest setpoint in each.
     constexpr uint8_t MOTION_COUNT = static_cast<uint8_t>(Motion::Count);
+#ifdef DEBUG
+    const uint32_t sequenceBefore = dxlDmaTiming(_timingUart).sequence;
+#endif // DEBUG
     for (uint8_t n = 0; n < MOTION_COUNT; ++n)
     {
         const auto kind = static_cast<Motion>((_motionCursor + n) % MOTION_COUNT);
@@ -414,6 +440,14 @@ bool DynamixelControl::tryMotion()
         if (sent)
         {
             _motionCursor = (static_cast<uint8_t>(kind) + 1U) % MOTION_COUNT;
+#ifdef DEBUG
+            if (_timingEnabled)
+            {
+                _activeMotionTiming = _motionTiming[static_cast<uint8_t>(kind)];
+                _motionSequenceBefore = sequenceBefore;
+                _timedMotion = kind;
+            }
+#endif // DEBUG
             return true;
         }
     }
@@ -461,6 +495,12 @@ void DynamixelControl::nextFeedback()
             _feedback = FeedbackStep::Idle;
             break;
     }
+#ifdef DEBUG
+    if (_feedback == FeedbackStep::Idle)
+    {
+        finishTelemetryTiming(true);
+    }
+#endif // DEBUG
 }
 
 bool DynamixelControl::tryFeedback(uint32_t now)
@@ -477,6 +517,16 @@ bool DynamixelControl::tryFeedback(uint32_t now)
         }
         _feedbackStarted = now;
         _feedback = FeedbackStep::TractionVelocity;
+#ifdef DEBUG
+        if (_timingEnabled)
+        {
+            _telemetryTimingActive = true;
+            _telemetryTimingValid = true;
+            _telemetryFgCycles = 0U;
+            _telemetryIrqCycles = 0U;
+            _telemetryRequestActive = false;
+        }
+#endif // DEBUG
     }
     // Do not queue missed cycles or query a group being reconfigured.
     switch (_feedback)
@@ -485,6 +535,9 @@ bool DynamixelControl::tryFeedback(uint32_t now)
         case FeedbackStep::TractionErrors:
             if (maintenanceAffects(Group::Traction))
             {
+#ifdef DEBUG
+                _telemetryTimingValid = false;
+#endif // DEBUG
                 nextFeedback();
                 return false;
             }
@@ -497,6 +550,9 @@ bool DynamixelControl::tryFeedback(uint32_t now)
         case FeedbackStep::ArmErrors:
             if (maintenanceAffects(Group::Arm))
             {
+#ifdef DEBUG
+                _telemetryTimingValid = false;
+#endif // DEBUG
                 nextFeedback();
                 return false;
             }
@@ -512,6 +568,9 @@ bool DynamixelControl::tryFeedback(uint32_t now)
         case FeedbackStep::JointRoll:
             if (_rollMissing && now - _rollProbeMs < 1000U)
             {
+#ifdef DEBUG
+                _telemetryTimingValid = false;
+#endif // DEBUG
                 nextFeedback();
                 return false;
             }
@@ -524,6 +583,10 @@ bool DynamixelControl::tryFeedback(uint32_t now)
             if (!_cableRolActive || maintenanceAffects(Group::Cable))
             {
                 _feedback = FeedbackStep::Idle;
+#ifdef DEBUG
+                _telemetryTimingValid = false;
+                finishTelemetryTiming(true);
+#endif // DEBUG
                 return false;
             }
             if (_feedback == FeedbackStep::CablePosition && _cableSampleValid && now - _cableSampleMs <= DT_TEL)
@@ -532,6 +595,10 @@ bool DynamixelControl::tryFeedback(uint32_t now)
                 _can.sendMessage(CABLE_ROL_FEEDBACK, &radians, 4U);
                 _can.sendMessage(CABLE_ROL_LOAD_FEEDBACK, &_cableSampleLoad, 2U);
                 _feedback = FeedbackStep::Idle;
+#ifdef DEBUG
+                _telemetryTimingValid = false;
+                finishTelemetryTiming(true);
+#endif // DEBUG
                 return false;
             }
             return submitRead(Owner::Feedback,
@@ -541,12 +608,19 @@ bool DynamixelControl::tryFeedback(uint32_t now)
 #endif
         default:
             _feedback = FeedbackStep::Idle;
+#ifdef DEBUG
+            _telemetryTimingValid = false;
+            finishTelemetryTiming(true);
+#endif // DEBUG
             return false;
     }
 }
 
 void DynamixelControl::finishFeedback(bool ok)
 {
+#ifdef DEBUG
+    _telemetryTimingValid = _telemetryTimingValid && ok;
+#endif // DEBUG
 #ifdef MODC_JOINT
     if (_feedback == FeedbackStep::JointRoll)
     {
@@ -966,6 +1040,18 @@ void DynamixelControl::beginConfiguration(Group group, uint32_t now, bool startu
 
 void DynamixelControl::start(uint32_t now)
 {
+#ifdef DEBUG
+    // Enable the Cortex-M4 cycle counter once after clock initialization.
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    if ((DWT->CTRL & DWT_CTRL_NOCYCCNT_Msk) == 0U)
+    {
+        DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+        _timingEnabled = (DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk) != 0U;
+    }
+    _lastDmaReport = now;
+    LOG_DEBUG("[DXL perf] DWT=%u core_hz=%lu\n",
+              static_cast<unsigned>(_timingEnabled), static_cast<unsigned long>(SystemCoreClock));
+#endif // DEBUG
     beginConfiguration(Group::Traction, now + MOTOR_POWER_UP_MS, true);
 }
 
@@ -1607,9 +1693,50 @@ bool DynamixelControl::tryBackground(uint32_t now)
     return false;
 }
 
+#ifdef DEBUG
 void DynamixelControl::tick(uint32_t now)
 {
+    const uint32_t started = DWT->CYCCNT;
+    // Maintenance completion may perform synchronous Flash persistence; exclude it
+    // from the ordinary motor-service latency statistic.
+    const bool maintenance = _owner == Owner::Maintenance;
+    tickMeasured(now);
+    if (_timingEnabled && !maintenance)
+    {
+        _motorTick.add(DWT->CYCCNT - started);
+    }
+}
+
+void DynamixelControl::tickMeasured(uint32_t now)
+#else
+void DynamixelControl::tick(uint32_t now)
+#endif // DEBUG
+{
+#ifdef DEBUG
+    const bool measuring = _timingEnabled && _owner != Owner::None;
+    const DxlDmaTiming before = measuring ? dxlDmaTiming(_timingUart) : DxlDmaTiming{};
+#endif // DEBUG
     const DxlRequestState state = _dxl.poll();
+#ifdef DEBUG
+    if (measuring)
+    {
+        const DxlDmaTiming after = dxlDmaTiming(_timingUart);
+        const bool telemetry = _owner == Owner::Feedback && _telemetryTimingActive;
+        recordDmaService(before, after, telemetry);
+        if (state == DxlRequestState::Complete || state == DxlRequestState::Failed)
+        {
+            if (telemetry && _telemetryRequestActive)
+            {
+                _telemetryIrqCycles += after.irqCycles - _telemetryIrqStart;
+                _telemetryRequestActive = false;
+            }
+            if (_owner == Owner::Motion)
+            {
+                finishMotionTiming(after);
+            }
+        }
+    }
+#endif // DEBUG
     if (state == DxlRequestState::Complete || state == DxlRequestState::Failed)
     {
         const bool ok = state == DxlRequestState::Complete;
@@ -1714,6 +1841,10 @@ void DynamixelControl::tick(uint32_t now)
 // CAN command handling.
 void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
 {
+#ifdef DEBUG
+    // This is the foreground CAN dequeue/dispatch boundary, not the CAN wire arrival.
+    const MotionTiming commandTiming = {DWT->CYCCNT, HAL_GetTick()};
+#endif // DEBUG
     if (!msgData || (!_motorsReady && msgId != TORQUE_ENABLE_DISABLE))
     {
         return;
@@ -1744,6 +1875,13 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
             _speedsDxl[1] *= coeff;
 
             // Send the newest setpoint when the DMA bus becomes free.
+#ifdef DEBUG
+            if (_timingEnabled)
+            {
+                _motionSuperseded += _tractionGoalPending ? 1U : 0U;
+                _motionTiming[static_cast<uint8_t>(Motion::Traction)] = commandTiming;
+            }
+#endif // DEBUG
             _tractionGoalPending = true;
             LOG_DEBUG("[CAN] MOTOR_SETPOINT: L=%.1f R=%.1f RPM\n", _speedsDxl[0], _speedsDxl[1]);
             break;
@@ -1776,6 +1914,13 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
                                        -jointVelocity[4] / DXL_RPM_TO_RAD_S,
                                        -jointVelocity[5] / DXL_RPM_TO_RAD_S};
             std::memcpy(_armVelocityPending, armVelocityRpm, sizeof(_armVelocityPending));
+#ifdef DEBUG
+            if (_timingEnabled)
+            {
+                _motionSuperseded += _armVelocityGoalPending ? 1U : 0U;
+                _motionTiming[static_cast<uint8_t>(Motion::Arm)] = commandTiming;
+            }
+#endif // DEBUG
             _armVelocityGoalPending = true;
             break;
         }
@@ -1839,6 +1984,13 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
                 positionFromOffset(_jointPos0Mot1Lr[1], (static_cast<double>(theta) - phi) * RAD_TO_DXL, goals[1]))
             {
                 std::memcpy(_jointPosMot1Lr, goals, sizeof(goals));
+#ifdef DEBUG
+                if (_timingEnabled)
+                {
+                    _motionSuperseded += _jointPitchPending ? 1U : 0U;
+                    _motionTiming[static_cast<uint8_t>(Motion::JointPitch)] = commandTiming;
+                }
+#endif // DEBUG
                 _jointPitchPending = true;
             }
             break;
@@ -1858,6 +2010,13 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
             }
             if (positionFromOffset(_jointPos0Mot2, static_cast<double>(val) * RAD_TO_DXL, _jointPosMot2))
             {
+#ifdef DEBUG
+                if (_timingEnabled)
+                {
+                    _motionSuperseded += _jointRollPending ? 1U : 0U;
+                    _motionTiming[static_cast<uint8_t>(Motion::JointRoll)] = commandTiming;
+                }
+#endif // DEBUG
                 _jointRollPending = true;
                 _rollMissing = false;
             }
@@ -1884,6 +2043,13 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
                 break;
             }
             _cableRolPos = goalPos;
+#ifdef DEBUG
+            if (_timingEnabled)
+            {
+                _motionSuperseded += _cablePositionPending ? 1U : 0U;
+                _motionTiming[static_cast<uint8_t>(Motion::Cable)] = commandTiming;
+            }
+#endif // DEBUG
             _cablePositionPending = true;
             LOG_DEBUG("[CAN] CABLE_ROL_SETPOINT: %.2f rad (%d DXL)\n", positionRad, _cableRolPos);
             // Position command disables compliance (user takes manual control)
@@ -1947,3 +2113,156 @@ void DynamixelControl::command(uint8_t msgId, const uint8_t* msgData)
             break;
     }
 }
+
+#ifdef DEBUG
+void DynamixelControl::TimingStats::add(uint32_t cycles)
+{
+    sum += cycles;
+    ++count;
+    if (cycles > maximum)
+    {
+        maximum = cycles;
+    }
+}
+
+uint32_t DynamixelControl::TimingStats::meanUs() const
+{
+    const uint32_t cyclesPerUs = SystemCoreClock / 1000000U;
+    return count != 0U && cyclesPerUs != 0U ? static_cast<uint32_t>(sum / count / cyclesPerUs) : 0U;
+}
+
+uint32_t DynamixelControl::TimingStats::maxUs() const
+{
+    const uint32_t cyclesPerUs = SystemCoreClock / 1000000U;
+    return cyclesPerUs != 0U ? maximum / cyclesPerUs : 0U;
+}
+
+void DynamixelControl::recordDmaService(const DxlDmaTiming& before, const DxlDmaTiming& after, bool telemetry)
+{
+    const uint32_t elapsed = after.cycle - before.cycle;
+    const uint32_t irq = after.irqCycles - before.irqCycles;
+    const uint32_t foreground = irq < elapsed ? elapsed - irq : 0U;
+    _dmaService.add(elapsed);
+    if (telemetry)
+    {
+        _telemetryFgCycles += foreground;
+    }
+}
+
+void DynamixelControl::finishTelemetryTiming(bool complete)
+{
+    if (!_telemetryTimingActive)
+    {
+        return;
+    }
+    // Keep naturally ended partial cycles visible, but separate from full-cycle
+    // averages. A canceled cycle may still own an unfinished DMA request.
+    const uint64_t total = _telemetryFgCycles + _telemetryIrqCycles;
+    if (complete && total <= UINT32_MAX)
+    {
+        if (_telemetryTimingValid)
+        {
+            _telemetryFg.add(static_cast<uint32_t>(_telemetryFgCycles));
+            _telemetryIrq.add(static_cast<uint32_t>(_telemetryIrqCycles));
+            _telemetryCpu.add(static_cast<uint32_t>(total));
+        }
+        else
+        {
+            _telemetryPartial.add(static_cast<uint32_t>(total));
+        }
+    }
+    else
+    {
+        ++_telemetryCanceled;
+    }
+    _telemetryTimingActive = false;
+    _telemetryRequestActive = false;
+}
+
+void DynamixelControl::finishMotionTiming(const DxlDmaTiming& timing)
+{
+    if (_timedMotion == Motion::Count)
+    {
+        return;
+    }
+    // Reject intervals that could span a DWT wrap. The hardware sequence also
+    // prevents a failed DMA admission from reusing the previous TC timestamp.
+    if (timing.sequence != _motionSequenceBefore &&
+        HAL_GetTick() - _activeMotionTiming.tick < DMA_TIMING_LIMIT_MS)
+    {
+        const uint8_t index = static_cast<uint8_t>(_timedMotion);
+        _motionStart[index].add(timing.txStartCycle - _activeMotionTiming.cycle);
+        if (timing.txComplete)
+        {
+            _motionTx[index].add(timing.txCompleteCycle - _activeMotionTiming.cycle);
+        }
+        else
+        {
+            ++_motionNoTx;
+        }
+    }
+    else
+    {
+        ++_motionNoTx;
+    }
+    _timedMotion = Motion::Count;
+}
+
+void DynamixelControl::reportDmaPerformance(uint32_t now)
+{
+    if (!_timingEnabled || now - _lastDmaReport < DMA_REPORT_MS)
+    {
+        return;
+    }
+    _lastDmaReport = now;
+    // Keep individual lines below Debug's 128-byte formatting buffer.
+    LOG_DEBUG("[DXL perf] telemetry full n=%lu cpu_us avg=%lu max=%lu\n",
+              static_cast<unsigned long>(_telemetryCpu.count),
+              static_cast<unsigned long>(_telemetryCpu.meanUs()),
+              static_cast<unsigned long>(_telemetryCpu.maxUs()));
+    LOG_DEBUG("[DXL perf] telemetry partial n=%lu cpu_us avg=%lu max=%lu canceled=%lu\n",
+              static_cast<unsigned long>(_telemetryPartial.count),
+              static_cast<unsigned long>(_telemetryPartial.meanUs()),
+              static_cast<unsigned long>(_telemetryPartial.maxUs()),
+              static_cast<unsigned long>(_telemetryCanceled));
+    LOG_DEBUG("[DXL perf] telemetry fg_us avg=%lu irq_us avg=%lu\n",
+              static_cast<unsigned long>(_telemetryFg.meanUs()),
+              static_cast<unsigned long>(_telemetryIrq.meanUs()));
+    LOG_DEBUG("[DXL perf] read/poll n=%lu elapsed_us avg=%lu max=%lu\n",
+              static_cast<unsigned long>(_dmaService.count),
+              static_cast<unsigned long>(_dmaService.meanUs()),
+              static_cast<unsigned long>(_dmaService.maxUs()));
+    LOG_DEBUG("[DXL perf] motor_tick_no_maint_completion n=%lu elapsed_us max=%lu\n",
+              static_cast<unsigned long>(_motorTick.count),
+              static_cast<unsigned long>(_motorTick.maxUs()));
+    const char* const names[] = {"traction", "arm", "joint_pitch", "joint_roll", "cable"};
+    for (uint8_t i = 0; i < static_cast<uint8_t>(Motion::Count); ++i)
+    {
+        if (_motionStart[i].count != 0U || _motionTx[i].count != 0U)
+        {
+            LOG_DEBUG("[DXL perf] %s start n=%lu avg=%lu max=%lu us; TC n=%lu avg=%lu max=%lu us\n",
+                      names[i],
+                      static_cast<unsigned long>(_motionStart[i].count),
+                      static_cast<unsigned long>(_motionStart[i].meanUs()),
+                      static_cast<unsigned long>(_motionStart[i].maxUs()),
+                      static_cast<unsigned long>(_motionTx[i].count),
+                      static_cast<unsigned long>(_motionTx[i].meanUs()),
+                      static_cast<unsigned long>(_motionTx[i].maxUs()));
+        }
+        _motionStart[i] = {};
+        _motionTx[i] = {};
+    }
+    LOG_DEBUG("[DXL perf] superseded=%lu no_tc_or_expired=%lu\n",
+              static_cast<unsigned long>(_motionSuperseded),
+              static_cast<unsigned long>(_motionNoTx));
+    _dmaService = {};
+    _motorTick = {};
+    _telemetryCpu = {};
+    _telemetryFg = {};
+    _telemetryIrq = {};
+    _telemetryPartial = {};
+    _telemetryCanceled = 0U;
+    _motionSuperseded = 0U;
+    _motionNoTx = 0U;
+}
+#endif // DEBUG

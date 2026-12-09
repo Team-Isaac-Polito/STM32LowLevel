@@ -391,6 +391,9 @@ extern "C" int main(void)
 
         // All motor transactions advance by one bounded foreground step.
         motorControl.tick(now);
+#ifdef DEBUG
+        motorControl.reportDmaPerformance(now);
+#endif // DEBUG
 
         if (now - timeBat >= DT_BAT)
         {
