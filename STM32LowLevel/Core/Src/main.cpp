@@ -29,7 +29,7 @@
 #include "usart.h"
 #include "usb.h"
 #include "gpio.h"
-
+#include "firmwareupdater.c"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "mod_config.h"
@@ -321,7 +321,7 @@ extern "C" int main(void)
 
     /* USB Device CDC init (must come after MX_USB_PCD_Init) */
     MX_USB_Device_Init();
-
+    firmwareupdater_entrypoint();
     /* USER CODE BEGIN 2 */
 
     /* Debug-mode wait: if this boot was triggered by a DTR auto-reset

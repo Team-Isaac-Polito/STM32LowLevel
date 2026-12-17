@@ -1,0 +1,48 @@
+import sys
+
+# install with `python3 -m pip install pyserial`
+import serial
+
+PORT = "COM3"  # get the port with `python -m serial.tools.list_ports`
+BAUDRATE = 115200
+MAX_SIZE = 100
+
+
+def sendToSTM(filepath: str):
+    try:
+        fileHandle = open(filepath, "rb")
+
+        fileHandle.seek(0, 2)
+        dimensione_byte = fileHandle.tell()
+        fileHandle.seek(0)
+
+    except OSError as e:
+        print(
+            f"[delta_over_serial.py] {e.strerror} from file: {e.filename}, closing..."
+        )
+        exit(1)
+
+    try:
+        serialHandle = serial.Serial(PORT, baudrate=BAUDRATE, timeout=1)
+        bytes_mandati = serialHandle.write(dimensione_byte)
+        if bytes_mandati < sys.getsizeof(dimensione_byte):
+            raise Exception(
+                f"[delta_over_serial.py] Bytes sent are less than the size of the file size variable itself!"
+            )
+
+        # TODO: Handle padding at the end of 0xFF
+        bytes_mandati = serialHandle.write(fileHandle.read())
+        if bytes_mandati < dimensione_byte:
+            raise Exception(
+                f"[delta_over_serial.py] Bytes sent are less than the file itself!"
+            )
+    except:
+        exit(1)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 3:
+        print(f"python delta_over_serial.py <file path> deltas to send over CDC.")
+        exit(1)
+
+    sendToSTM(sys.argv[1])

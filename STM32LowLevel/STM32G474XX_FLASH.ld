@@ -56,7 +56,9 @@ ENTRY(Reset_Handler)
 MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 128K
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 512K
+UPDATER (rx)     : ORIGIN = 0x08000000, LENGTH = 32K
+FLASH (rx)     : ORIGIN = 0x08008000, LENGTH = 480K
+
 }
 
 /* Highest address of the user mode stack */
@@ -69,6 +71,23 @@ _Min_Stack_Size = 0x800; /* required amount of stack */
 /* Define output sections */
 SECTIONS
 {
+  .updater :
+{
+    . = ALIGN(8);
+    __updater_start__ = .;
+
+    KEEP(*firmwareupdater.o(.text))
+    KEEP(*firmwareupdater.o(.text.*))
+    KEEP(*firmwareupdater.o(.rodata))
+    KEEP(*firmwareupdater.o(.rodata.*))
+
+    . = ALIGN(8);
+    __updater_end__ = .;
+} > UPDATER
+
+ASSERT(SIZEOF(.updater) <= 65536,
+       "Firmware updater exceeds first Flash page!")
+
   /* The startup code goes first into FLASH */
   .isr_vector :
   {

@@ -32,22 +32,7 @@ where dfu-util >nul 2>nul
 if %ERRORLEVEL% EQU 0 (
     echo [flash] Found dfu-util. Dumping firmware...
     echo.
-    :: `dfu-util` will refuse to dump the firmware if the file already exists
-    if exist "%BUILD_PATH%\dump.bin" (
-        del "%BUILD_PATH%\dump.bin"
-    )
-    :: Dumps the first bank (256KB in size)
-    dfu-util -d %DFU_VID_PID% -a 0 --dfuse-address %DFU_ADDR%:262144 -U "%BUILD_PATH%\dump.bin"
-    if exist "%BUILD_PATH%\dump.bin" (
-        echo [flash] Obtained last pushed firmware, diffing and flashing...
-        echo.
-        python "%PYTHON_SCRIPT_PATH%\diff.py" "%BUILD_PATH%\dump.bin" "%BIN_FILE%"
-        dfu-util -d %DFU_VID_PID% -a 0 -D "%BUILD_PATH%\output.dfu"
-    ) else (
-        echo [flash] Unable to obtain the dumped firmware, attempting to send full binary...
-        echo.
-        dfu-util -d %DFU_VID_PID% -a 0 --dfuse-address %DFU_ADDR% -D "%BIN_FILE%"
-    )
+        python "%PYTHON_SCRIPT_PATH%\send_to_serial.py" %BIN_FILE% COM3
     :: %ERRORLEVEL% doesn't get evaluated again inside an if() statement, !<variable>! gets always evaluated at runtime.
     :: For example: dfu-util doesn't flash successfully -> %ERRORLEVEL% EQU 0, whereas !ERRORLEVEL! EQU 1 !!!! 
     exit /b !ERRORLEVEL!
